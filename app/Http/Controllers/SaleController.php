@@ -176,11 +176,13 @@ class SaleController extends Controller
         }
 
         // Order By
-        $orderBy = $request->input('order_by', 'id');
+        $orderBy = $request->input('order_by', 'date');
         if ($orderBy === 'invoice_no') {
             $query->orderBy('invoice_no', 'desc')->orderBy('id', 'desc');
-        } else {
+        } elseif ($orderBy === 'id') {
             $query->orderBy('id', 'desc');
+        } else {
+            $query->orderBy('created_at', 'desc')->orderBy('id', 'desc');
         }
     }
 

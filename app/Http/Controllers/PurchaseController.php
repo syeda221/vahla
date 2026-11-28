@@ -467,7 +467,9 @@ class PurchaseController extends Controller
 
         if (! $hasGatepass) {
             $movRows = [];
-            foreach ($purchase->items as $item) {
+            // Always read items fresh from database with product to avoid stale in-memory cached items
+            $items = $purchase->items()->with('product')->get();
+            foreach ($items as $item) {
                 // Determine conversion factor and unit
                 $convFactor = 1;
                 $unit = strtolower(trim($item->unit ?? ''));
@@ -2310,6 +2312,8 @@ class PurchaseController extends Controller
                     'purchase_status' => 'posted',
                     'receiving_status' => 'received',
                 ]);
+                $purchase->unsetRelation('items');
+                $purchase->load(['items.product', 'vendor']);
                 $this->approvePurchase($purchase);
 
                 // If payments entered in edit form upon confirmation, record them

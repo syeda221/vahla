@@ -306,8 +306,8 @@
             @endif
         </td>
 
-        <td class="text-nowrap small text-muted text-center" style="white-space: nowrap;">
-            {{ $sale->created_at->format('d/m/Y') }}
+        <td class="text-nowrap small text-muted text-center" style="white-space: nowrap;" data-order="{{ $sale->created_at ? $sale->created_at->format('YmdHis') : 0 }}" data-sort="{{ $sale->created_at ? $sale->created_at->format('YmdHis') : 0 }}">
+            {{ $sale->created_at ? $sale->created_at->format('d/m/Y') : '-' }}
         </td>
         <td class="text-center" style="white-space: nowrap;">{!! $statusBadge !!}</td>
         <td class="pe-3 text-center col-action" style="width: 1%; white-space: nowrap;">
