@@ -2277,7 +2277,10 @@ class VoucherController extends Controller
                   ->orWhereRaw('LOWER(title) LIKE ?', ['%cash%'])
                   ->orWhereRaw('LOWER(title) LIKE ?', ['%bank%']);
             })
-            ->whereNotIn('account_code', ['AR', 'AP', 'SALES', 'PURCHASE', 'GEN-EXP'])
+            ->where(function($q) {
+                $q->whereNull('account_code')
+                  ->orWhereNotIn('account_code', ['AR', 'AP', 'SALES', 'PURCHASE', 'PUR-EXP', 'GEN-EXP', 'DISC-EXP', 'DISC-INC', 'TAX-REC', 'WHT-PAY', 'CHQ-001', 'CHQ-002']);
+            })
             ->orderBy('title')
             ->get();
 
@@ -2476,8 +2479,14 @@ class VoucherController extends Controller
                 ->join('accounts', 'accounts.id', '=', 'voucher_details.account_id')
                 ->whereIn('voucher_details.voucher_master_id', $receiptList->pluck('id'))
                 ->where('voucher_details.debit', '>', 0)
+                ->where(function($q) {
+                    $q->whereNull('accounts.account_code')
+                      ->orWhereNotIn('accounts.account_code', ['DISC-EXP', 'TAX-REC', 'AR', 'AP', 'SALES', 'PURCHASE', 'PUR-EXP', 'GEN-EXP']);
+                })
                 ->select('voucher_details.voucher_master_id', 'accounts.title')
+                ->orderBy('voucher_details.id')
                 ->get()
+                ->unique('voucher_master_id')
                 ->keyBy('voucher_master_id');
 
             foreach ($receiptList as $rv) {
@@ -2560,8 +2569,14 @@ class VoucherController extends Controller
                 ->join('accounts', 'accounts.id', '=', 'voucher_details.account_id')
                 ->whereIn('voucher_details.voucher_master_id', $paymentList->pluck('id'))
                 ->where('voucher_details.credit', '>', 0)
+                ->where(function($q) {
+                    $q->whereNull('accounts.account_code')
+                      ->orWhereNotIn('accounts.account_code', ['DISC-INC', 'WHT-PAY', 'AR', 'AP', 'SALES', 'PURCHASE', 'PUR-EXP', 'GEN-EXP']);
+                })
                 ->select('voucher_details.voucher_master_id', 'accounts.title')
+                ->orderBy('voucher_details.id')
                 ->get()
+                ->unique('voucher_master_id')
                 ->keyBy('voucher_master_id');
 
             foreach ($paymentList as $pv) {
@@ -3202,10 +3217,10 @@ class VoucherController extends Controller
                     $depositAccount = DB::table('accounts')->where('id', $request->deposit_account_id)->first();
                 }
                 if (!$depositAccount) {
-                    $chequeAcc = DB::table('accounts')->where(function($q) {
-                        $q->whereRaw('LOWER(title) LIKE ?', ['%cheque%'])
-                          ->orWhereRaw('LOWER(title) LIKE ?', ['%check%']);
-                    })->first();
+                    $chequeAcc = DB::table('accounts')
+                        ->where('account_code', 'CHQ-001')
+                        ->orWhereRaw('LOWER(title) LIKE ?', ['%cheques in hand%'])
+                        ->first();
 
                     if (!$chequeAcc) {
                         $head = \App\Models\AccountHead::whereRaw('LOWER(name) LIKE ?', ['%bank%'])

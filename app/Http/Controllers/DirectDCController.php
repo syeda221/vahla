@@ -12,9 +12,90 @@ use App\Models\WarehouseStock;
 use App\Models\StockMovement;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class DirectDCController extends Controller
 {
+    private static ?bool $hasBreakdownCol = null;
+
+    private static function hasWarehouseBreakdownColumn(): bool
+    {
+        if (self::$hasBreakdownCol === null) {
+            self::$hasBreakdownCol = Schema::hasColumn('delivery_challan_items', 'warehouse_breakdown');
+        }
+        return self::$hasBreakdownCol;
+    }
+
+    private function parseWarehouseBreakdown($raw): array
+    {
+        if (empty($raw) || $raw === 'null' || $raw === '[]') {
+            return [];
+        }
+        $decoded = is_array($raw) ? $raw : json_decode((string) $raw, true);
+        if (!is_array($decoded)) {
+            return [];
+        }
+        return array_values(array_filter($decoded, function ($alloc) {
+            $whId = (int) ($alloc['wh_id'] ?? $alloc['warehouse_id'] ?? 0);
+            $qty = (float) ($alloc['qty'] ?? 0);
+            return $whId > 0 && $qty > 0;
+        }));
+    }
+
+    private function computeTotalPiecesForDirectDc(?Product $product, float $qty, float $loose, $colorVal): float
+    {
+        if (!$product) {
+            return $qty;
+        }
+        $ppb = $product->pieces_per_box > 0 ? $product->pieces_per_box : 1;
+        $productMode = $product->size_mode;
+
+        if ($productMode === 'by_kg' || $productMode === 'by_gm' || $productMode === 'by_meter' || $productMode === 'by_feet') {
+            $totalPieces = ($productMode === 'by_feet') ? ($qty + ($loose / 12)) : ($qty + ($loose / 1000));
+            if ($colorVal) {
+                try {
+                    $decoded = base64_decode($colorVal, true);
+                    $vData = $decoded !== false ? json_decode($decoded, true) : null;
+                    if (!is_array($vData)) {
+                        $vData = is_string($colorVal) ? json_decode($colorVal, true) : $colorVal;
+                    }
+                    if (is_array($vData) && isset($vData['conv_factor']) && (float) $vData['conv_factor'] > 0) {
+                        $totalPieces = $totalPieces * (float) $vData['conv_factor'];
+                    }
+                } catch (\Exception $e) {}
+            }
+            return (float) $totalPieces;
+        }
+
+        if ($productMode === 'by_cartons' || $productMode === 'by_box' || $productMode === 'by_size') {
+            return (float) (($qty * $ppb) + $loose);
+        }
+
+        return $qty;
+    }
+
+    private function adjustWarehouseStock(int $warehouseId, int $productId, float $deltaPieces, float $ppb): void
+    {
+        $ppbSafe = $ppb > 0 ? $ppb : 1;
+        $stock = WarehouseStock::where('warehouse_id', $warehouseId)
+            ->where('product_id', $productId)
+            ->lockForUpdate()
+            ->first();
+
+        if ($stock) {
+            $stock->total_pieces += $deltaPieces;
+            $stock->quantity = $stock->total_pieces / $ppbSafe;
+            $stock->save();
+        } else {
+            WarehouseStock::create([
+                'warehouse_id' => $warehouseId,
+                'product_id' => $productId,
+                'total_pieces' => $deltaPieces,
+                'quantity' => $deltaPieces / $ppbSafe,
+                'price' => 0,
+            ]);
+        }
+    }
     public function index(Request $request)
     {
         $query = DeliveryChallan::with(['customer', 'items.product', 'sale.customer_relation']);
@@ -110,6 +191,134 @@ class DirectDCController extends Controller
         return view('admin_panel.direct_dc.index', compact('challans', 'customers'));
     }
 
+    /**
+     * Persist Direct DC line items and deduct stock per selected warehouse / split breakdown.
+     */
+    private function processDirectDcLineItems(DeliveryChallan $dc, Request $request, array $validated, bool $isUpdate = false): array
+    {
+        $defaultWarehouseId = (int) $validated['warehouse_id'];
+        $rowWarehouseIds = $request->input('row_warehouse_id', []);
+        $rowBreakdowns = $request->input('warehouse_breakdown', []);
+        $warehouseNames = Warehouse::pluck('warehouse_name', 'id');
+        $hasBreakdownCol = self::hasWarehouseBreakdownColumn();
+        $srMovements = [];
+        $now = now();
+
+        foreach ($validated['product_id'] as $index => $productId) {
+            $qty = (float) $validated['qty'][$index];
+            $loose = isset($validated['loose_qty'][$index]) ? (float) $validated['loose_qty'][$index] : 0;
+            $price = (float) $validated['price'][$index];
+
+            if ($qty <= 0 && $loose <= 0) {
+                continue;
+            }
+
+            $product = Product::find($productId);
+            $ppb = $product && $product->pieces_per_box > 0 ? $product->pieces_per_box : 1;
+            $mainQty = $qty + ($loose / $ppb);
+            $colorVal = $validated['color'][$index] ?? null;
+
+            $itemWhId = (int) ($rowWarehouseIds[$index] ?? $defaultWarehouseId);
+            if ($itemWhId <= 0) {
+                $itemWhId = $defaultWarehouseId;
+            }
+
+            $breakdown = $this->parseWarehouseBreakdown($rowBreakdowns[$index] ?? null);
+            if (count($breakdown) > 0) {
+                $itemWhId = (int) ($breakdown[0]['wh_id'] ?? $breakdown[0]['warehouse_id'] ?? $itemWhId);
+            }
+
+            $saleItemId = null;
+            if ($isUpdate && $dc->sale_id) {
+                $saleItem = \App\Models\SaleItem::where('sale_id', $dc->sale_id)
+                    ->where('product_id', $productId)
+                    ->first();
+                if ($saleItem) {
+                    $saleItemId = $saleItem->id;
+                }
+            }
+
+            $totalPieces = $this->computeTotalPiecesForDirectDc($product, $qty, $loose, $colorVal);
+            $notePrefix = $isUpdate ? 'Direct DC Out (Update): ' : 'Direct DC Out: ';
+
+            if (count($breakdown) > 1) {
+                $sumAlloc = array_sum(array_map(fn($a) => (float) ($a['qty'] ?? 0), $breakdown));
+                foreach ($breakdown as $alloc) {
+                    $allocWhId = (int) ($alloc['wh_id'] ?? $alloc['warehouse_id'] ?? $itemWhId);
+                    $allocQty = (float) ($alloc['qty'] ?? 0);
+                    if ($allocWhId <= 0 || $allocQty <= 0) {
+                        continue;
+                    }
+                    $allocPieces = $sumAlloc > 0 ? ($totalPieces * ($allocQty / $sumAlloc)) : $allocQty;
+                    $this->adjustWarehouseStock($allocWhId, (int) $productId, -$allocPieces, $ppb);
+
+                    $whLabel = $warehouseNames[$allocWhId] ?? ("Warehouse #{$allocWhId}");
+                    $srMovements[] = [
+                        'product_id' => $productId,
+                        'type' => 'out',
+                        'qty' => -$allocPieces,
+                        'ref_type' => 'direct_dc',
+                        'ref_id' => $dc->id,
+                        'note' => "{$notePrefix}{$dc->dc_number} ({$whLabel})",
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+
+                    if (!$hasBreakdownCol) {
+                        $ratio = $sumAlloc > 0 ? ($allocQty / $sumAlloc) : 1;
+                        DeliveryChallanItem::create([
+                            'delivery_challan_id' => $dc->id,
+                            'sale_item_id' => $saleItemId,
+                            'product_id' => $productId,
+                            'description' => $request->description[$index] ?? null,
+                            'color' => $colorVal,
+                            'warehouse_id' => $allocWhId,
+                            'delivered_qty' => $mainQty * $ratio,
+                            'price' => $price,
+                            'boxes' => $qty * $ratio,
+                            'loose_pieces' => $loose * $ratio,
+                        ]);
+                    }
+                }
+            } else {
+                $this->adjustWarehouseStock($itemWhId, (int) $productId, -$totalPieces, $ppb);
+
+                $whLabel = $warehouseNames[$itemWhId] ?? ("Warehouse #{$itemWhId}");
+                $srMovements[] = [
+                    'product_id' => $productId,
+                    'type' => 'out',
+                    'qty' => -$totalPieces,
+                    'ref_type' => 'direct_dc',
+                    'ref_id' => $dc->id,
+                    'note' => "{$notePrefix}{$dc->dc_number} ({$whLabel})",
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+
+            if (count($breakdown) <= 1 || $hasBreakdownCol) {
+                $itemData = [
+                    'delivery_challan_id' => $dc->id,
+                    'sale_item_id' => $saleItemId,
+                    'product_id' => $productId,
+                    'description' => $request->description[$index] ?? null,
+                    'color' => $colorVal,
+                    'warehouse_id' => $itemWhId,
+                    'delivered_qty' => $mainQty,
+                    'price' => $price,
+                    'boxes' => $qty,
+                    'loose_pieces' => $loose,
+                ];
+                if ($hasBreakdownCol) {
+                    $itemData['warehouse_breakdown'] = count($breakdown) > 1 ? json_encode($breakdown) : null;
+                }
+                DeliveryChallanItem::create($itemData);
+            }
+        }
+
+        return $srMovements;
+    }
+
     public function create()
     {
         if (auth()->check() && !auth()->user()->can('direct_dc.create')) {
@@ -117,14 +326,15 @@ class DirectDCController extends Controller
         }
 
         $customers = Customer::orderBy('customer_name')->get();
-        $warehouses = Warehouse::orderBy('warehouse_name')->get();
+        $mainStoreId = Warehouse::where('warehouse_name', 'like', '%Main Store%')->value('id') ?? 1;
+        $warehouses = Warehouse::orderByRaw("CASE WHEN id = {$mainStoreId} THEN 0 ELSE 1 END, is_shop DESC, id ASC")->get();
         $products = Product::where('is_active', true)->orderBy('item_code', 'asc')->get();
         
         $lastDC = DeliveryChallan::where('dc_number', 'like', 'DDC-%')->latest('id')->first();
         $dcCount = $lastDC ? (int) preg_replace('/[^0-9]/', '', $lastDC->dc_number) : 0;
         $nextDcNumber = 'DDC-' . str_pad($dcCount + 1, 4, '0', STR_PAD_LEFT);
 
-        return view('admin_panel.direct_dc.create', compact('customers', 'warehouses', 'products', 'nextDcNumber'));
+        return view('admin_panel.direct_dc.create', compact('customers', 'warehouses', 'mainStoreId', 'products', 'nextDcNumber'));
     }
 
     public function store(Request $request)
@@ -146,6 +356,9 @@ class DirectDCController extends Controller
             'color' => 'nullable|array',
             'price' => 'required|array',
             'warehouse_id' => 'required|exists:warehouses,id',
+            'row_warehouse_id' => 'nullable|array',
+            'row_warehouse_id.*' => 'nullable|exists:warehouses,id',
+            'warehouse_breakdown' => 'nullable|array',
             'remarks' => 'nullable|string'
         ]);
 
@@ -166,94 +379,7 @@ class DirectDCController extends Controller
 
             \App\Models\InvoiceSeries::incrementCounterForInvoice($validated['dc_number']);
 
-            $warehouseId = $validated['warehouse_id'];
-            $srMovements = [];
-
-            foreach ($validated['product_id'] as $index => $productId) {
-                $qty = (float) $validated['qty'][$index];
-                $loose = isset($validated['loose_qty'][$index]) ? (float) $validated['loose_qty'][$index] : 0;
-                $price = (float) $validated['price'][$index];
-                
-                if ($qty <= 0 && $loose <= 0) continue;
-
-                $product = Product::find($productId);
-                $ppb = $product->pieces_per_box > 0 ? $product->pieces_per_box : 1;
-                
-                // If the user inputs qty (boxes/kg) and loose (pcs/gm), total delivered qty in terms of pieces:
-                // Actually, if it's kg/gm, loose is grams. So loose / 1000.
-                // If it's boxes/pcs, loose is pieces. So loose / ppb.
-                // It's safer to just store what's given. 
-                // delivered_qty stores the main unit (Boxes/Kg).
-                $mainQty = $qty + ($loose / $ppb);
-
-                $colorVal = isset($validated['color'][$index]) ? $validated['color'][$index] : null;
-
-                DeliveryChallanItem::create([
-                    'delivery_challan_id' => $dc->id,
-                    'sale_item_id' => null,
-                    'product_id' => $productId,
-                    'description' => $request->description[$index] ?? null,
-                    'color' => $colorVal,
-                    'warehouse_id' => $warehouseId,
-                    'delivered_qty' => $mainQty,
-                    'price' => $price,
-                    'boxes' => $qty,
-                    'loose_pieces' => $loose
-                ]);
-
-                $productMode = $product->size_mode;
-                if ($productMode === 'by_kg' || $productMode === 'by_gm' || $productMode === 'by_meter' || $productMode === 'by_feet') {
-                    $totalPieces = ($productMode === 'by_feet') ? ($qty + ($loose / 12)) : ($qty + ($loose / 1000));
-                    if ($colorVal) {
-                        try {
-                            $decoded = base64_decode($colorVal, true);
-                            $vData = $decoded !== false ? json_decode($decoded, true) : null;
-                            if (!is_array($vData)) {
-                                $vData = is_string($colorVal) ? json_decode($colorVal, true) : $colorVal;
-                            }
-                            if (is_array($vData) && isset($vData['conv_factor']) && (float)$vData['conv_factor'] > 0) {
-                                $totalPieces = $totalPieces * (float)$vData['conv_factor'];
-                            }
-                        } catch (\Exception $e) {}
-                    }
-                } elseif ($productMode === 'by_cartons' || $productMode === 'by_size') {
-                    $totalPieces = ($qty * $ppb) + $loose;
-                } else {
-                    $totalPieces = $qty;
-                }
-
-                // Deduct Stock
-                $stock = WarehouseStock::where('warehouse_id', $warehouseId)
-                    ->where('product_id', $productId)
-                    ->lockForUpdate()
-                    ->first();
-
-                if ($stock) {
-                    $stock->total_pieces -= $totalPieces;
-                    $stock->quantity = $stock->total_pieces / ($ppb > 0 ? $ppb : 1);
-                    $stock->save();
-                } else {
-                    WarehouseStock::create([
-                        'warehouse_id' => $warehouseId,
-                        'product_id' => $productId,
-                        'total_pieces' => -$totalPieces,
-                        'quantity' => -($totalPieces / ($ppb > 0 ? $ppb : 1)),
-                        'price' => 0
-                    ]);
-                }
-
-                // Log Movement
-                $srMovements[] = [
-                    'product_id' => $productId,
-                    'type' => 'out',
-                    'qty' => -$totalPieces,
-                    'ref_type' => 'direct_dc',
-                    'ref_id' => $dc->id,
-                    'note' => 'Direct DC Out: ' . $dc->dc_number,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ];
-            }
+            $srMovements = $this->processDirectDcLineItems($dc, $request, $validated, false);
 
             if (!empty($srMovements)) {
                 DB::table('stock_movements')->insert($srMovements);
@@ -287,10 +413,23 @@ class DirectDCController extends Controller
         }
 
         $customers = Customer::orderBy('customer_name')->get();
-        $warehouses = Warehouse::orderBy('warehouse_name')->get();
+        $mainStoreId = Warehouse::where('warehouse_name', 'like', '%Main Store%')->value('id') ?? 1;
+        $warehouses = Warehouse::orderByRaw("CASE WHEN id = {$mainStoreId} THEN 0 ELSE 1 END, is_shop DESC, id ASC")->get();
         $products = Product::where('is_active', true)->orderBy('item_code', 'asc')->get();
 
-        return view('admin_panel.direct_dc.edit', compact('dc', 'customers', 'warehouses', 'products'));
+        $productIds = $dc->items->pluck('product_id')->filter()->unique()->values();
+        $productWhStocks = [];
+        if ($productIds->isNotEmpty()) {
+            $stockRows = WarehouseStock::whereIn('product_id', $productIds)
+                ->groupBy('product_id', 'warehouse_id')
+                ->selectRaw('product_id, warehouse_id, SUM(total_pieces) as total_pieces')
+                ->get();
+            foreach ($stockRows as $sr) {
+                $productWhStocks[$sr->product_id][$sr->warehouse_id] = (float) $sr->total_pieces;
+            }
+        }
+
+        return view('admin_panel.direct_dc.edit', compact('dc', 'customers', 'warehouses', 'mainStoreId', 'products', 'productWhStocks'));
     }
 
     public function update(Request $request, $id)
@@ -316,6 +455,9 @@ class DirectDCController extends Controller
             'color' => 'nullable|array',
             'price' => 'required|array',
             'warehouse_id' => 'required|exists:warehouses,id',
+            'row_warehouse_id' => 'nullable|array',
+            'row_warehouse_id.*' => 'nullable|exists:warehouses,id',
+            'warehouse_breakdown' => 'nullable|array',
             'remarks' => 'nullable|string'
         ]);
 
@@ -329,47 +471,32 @@ class DirectDCController extends Controller
                 'comment' => $request->comment ?? ($validated['remarks'] ?? null)
             ]);
 
-            $warehouseId = $validated['warehouse_id'];
             $srMovements = [];
 
-            // Simple approach: restore all stock from existing items, then process new ones
+            // Restore all stock from existing items (including multi-warehouse breakdown), then apply new items
             foreach ($dc->items as $item) {
-                $stock = WarehouseStock::where('warehouse_id', $item->warehouse_id)
-                    ->where('product_id', $item->product_id)
-                    ->lockForUpdate()
-                    ->first();
-                
-                $productMode = $item->product ? $item->product->size_mode : 'by_pieces';
                 $ppb = $item->product ? ($item->product->pieces_per_box > 0 ? $item->product->pieces_per_box : 1) : 1;
-                $qty = (float) $item->boxes;
-                $loose = (float) $item->loose_pieces;
+                $totalPieces = $this->computeTotalPiecesForDirectDc(
+                    $item->product,
+                    (float) $item->boxes,
+                    (float) $item->loose_pieces,
+                    $item->color
+                );
 
-                if ($productMode === 'by_kg' || $productMode === 'by_gm' || $productMode === 'by_meter' || $productMode === 'by_feet') {
-                    $totalPieces = ($productMode === 'by_feet') ? ($qty + ($loose / 12)) : ($qty + ($loose / 1000));
-                    if ($item->color) {
-                        try {
-                            $decoded = base64_decode($item->color, true);
-                            $vData = $decoded !== false ? json_decode($decoded, true) : null;
-                            if (!is_array($vData)) {
-                                $vData = is_string($item->color) ? json_decode($item->color, true) : $item->color;
-                            }
-                            if (is_array($vData) && isset($vData['conv_factor']) && (float)$vData['conv_factor'] > 0) {
-                                $totalPieces = $totalPieces * (float)$vData['conv_factor'];
-                            }
-                        } catch (\Exception $e) {}
+                $breakdown = $this->parseWarehouseBreakdown($item->warehouse_breakdown ?? null);
+                if (count($breakdown) > 1) {
+                    $sumAlloc = array_sum(array_map(fn($a) => (float) ($a['qty'] ?? 0), $breakdown));
+                    foreach ($breakdown as $alloc) {
+                        $allocWhId = (int) ($alloc['wh_id'] ?? $alloc['warehouse_id'] ?? $item->warehouse_id);
+                        $allocQty = (float) ($alloc['qty'] ?? 0);
+                        if ($allocWhId <= 0 || $allocQty <= 0) continue;
+                        $restorePieces = $sumAlloc > 0 ? ($totalPieces * ($allocQty / $sumAlloc)) : $allocQty;
+                        $this->adjustWarehouseStock($allocWhId, (int) $item->product_id, $restorePieces, $ppb);
                     }
-                } elseif ($productMode === 'by_cartons' || $productMode === 'by_size') {
-                    $totalPieces = ($qty * $ppb) + $loose;
                 } else {
-                    $totalPieces = $qty;
+                    $this->adjustWarehouseStock((int) ($item->warehouse_id ?: 1), (int) $item->product_id, $totalPieces, $ppb);
                 }
 
-                if ($stock) {
-                    $stock->total_pieces += $totalPieces;
-                    $stock->quantity = $stock->total_pieces / $ppb;
-                    $stock->save();
-                }
-                
                 $srMovements[] = [
                     'product_id' => $item->product_id,
                     'type' => 'in',
@@ -383,94 +510,8 @@ class DirectDCController extends Controller
                 $item->delete();
             }
 
-            foreach ($validated['product_id'] as $index => $productId) {
-                $qty = (float) $validated['qty'][$index];
-                $loose = isset($validated['loose_qty'][$index]) ? (float) $validated['loose_qty'][$index] : 0;
-                $price = (float) $validated['price'][$index];
-
-                if ($qty <= 0 && $loose <= 0) continue;
-
-                $product = Product::find($productId);
-                $ppb = $product->pieces_per_box > 0 ? $product->pieces_per_box : 1;
-                $mainQty = $qty + ($loose / $ppb);
-                $colorVal = isset($validated['color'][$index]) ? $validated['color'][$index] : null;
-
-                $saleItemId = null;
-                if ($dc->sale_id) {
-                    $saleItem = \App\Models\SaleItem::where('sale_id', $dc->sale_id)
-                        ->where('product_id', $productId)
-                        ->first();
-                    if ($saleItem) {
-                        $saleItemId = $saleItem->id;
-                    }
-                }
-
-                DeliveryChallanItem::create([
-                    'delivery_challan_id' => $dc->id,
-                    'sale_item_id' => $saleItemId,
-                    'product_id' => $productId,
-                    'description' => $request->description[$index] ?? null,
-                    'color' => $colorVal,
-                    'warehouse_id' => $warehouseId,
-                    'delivered_qty' => $mainQty,
-                    'price' => $price,
-                    'boxes' => $qty,
-                    'loose_pieces' => $loose
-                ]);
-
-                $productMode = $product->size_mode;
-                if ($productMode === 'by_kg' || $productMode === 'by_gm' || $productMode === 'by_meter' || $productMode === 'by_feet') {
-                    $totalPieces = ($productMode === 'by_feet') ? ($qty + ($loose / 12)) : ($qty + ($loose / 1000));
-                    if ($colorVal) {
-                        try {
-                            $decoded = base64_decode($colorVal, true);
-                            $vData = $decoded !== false ? json_decode($decoded, true) : null;
-                            if (!is_array($vData)) {
-                                $vData = is_string($colorVal) ? json_decode($colorVal, true) : $colorVal;
-                            }
-                            if (is_array($vData) && isset($vData['conv_factor']) && (float)$vData['conv_factor'] > 0) {
-                                $totalPieces = $totalPieces * (float)$vData['conv_factor'];
-                            }
-                        } catch (\Exception $e) {}
-                    }
-                } elseif ($productMode === 'by_cartons' || $productMode === 'by_size') {
-                    $totalPieces = ($qty * $ppb) + $loose;
-                } else {
-                    $totalPieces = $qty;
-                }
-
-                // Deduct Stock
-                $stock = WarehouseStock::where('warehouse_id', $warehouseId)
-                    ->where('product_id', $productId)
-                    ->lockForUpdate()
-                    ->first();
-
-                if ($stock) {
-                    $stock->total_pieces -= $totalPieces;
-                    $stock->quantity = $stock->total_pieces / ($ppb > 0 ? $ppb : 1);
-                    $stock->save();
-                } else {
-                    WarehouseStock::create([
-                        'warehouse_id' => $warehouseId,
-                        'product_id' => $productId,
-                        'total_pieces' => -$totalPieces,
-                        'quantity' => -($totalPieces / ($ppb > 0 ? $ppb : 1)),
-                        'price' => 0
-                    ]);
-                }
-
-                // Log Movement
-                $srMovements[] = [
-                    'product_id' => $productId,
-                    'type' => 'out',
-                    'qty' => -$totalPieces,
-                    'ref_type' => 'direct_dc',
-                    'ref_id' => $dc->id,
-                    'note' => 'Direct DC Out (Update): ' . $dc->dc_number,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ];
-            }
+            $outMovements = $this->processDirectDcLineItems($dc, $request, $validated, true);
+            $srMovements = array_merge($srMovements, $outMovements);
 
             if (!empty($srMovements)) {
                 DB::table('stock_movements')->insert($srMovements);

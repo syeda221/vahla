@@ -44,12 +44,14 @@
                                 <input type="text" name="reference_no" class="form-control" value="{{ $dc->reference_no }}">
                             </div>
                             @php
-                                $selectedWh = ($dc->items->first()->warehouse_id ?? '') ?: (auth()->user()->warehouse_id ?? 1);
+                                $mainStoreId = $mainStoreId ?? (\App\Models\Warehouse::where('warehouse_name', 'like', '%Main Store%')->value('id') ?? 1);
+                                $whList = isset($warehouses) ? $warehouses : \App\Models\Warehouse::orderByRaw("is_shop DESC, id ASC")->get();
+                                $selectedWh = ($dc->items->first()->warehouse_id ?? '') ?: $mainStoreId;
                             @endphp
                             <div class="col-md-3 form-group">
                                 <label><i class="fas fa-warehouse text-primary me-1"></i> Dispatch Warehouse</label>
-                                <select class="form-select fw-semibold" name="warehouse_id">
-                                    @foreach(\App\Models\Warehouse::orderByRaw("is_shop DESC, id ASC")->get() as $wh)
+                                <select class="form-select fw-semibold" id="warehouseSelect" name="warehouse_id">
+                                    @foreach($whList as $wh)
                                         <option value="{{ $wh->id }}" {{ ($selectedWh == $wh->id) ? 'selected' : '' }}>
                                             {{ $wh->is_shop ? '🏪 ' : '🏢 ' }}{{ $wh->warehouse_name }}
                                         </option>
@@ -77,15 +79,16 @@
                         <table class="table table-bordered" id="itemsTable">
                             <thead>
                                 <tr>
-                                    <th style="width: 25%;">Product</th>
-                                    <th style="width: 10%;" class="text-center">Item Code</th>
+                                    <th style="width: 22%;">Product</th>
+                                    <th style="width: 9%;" class="text-center">Item Code</th>
+                                    <th style="width: 17%;">Location</th>
                                     <th style="width: 9%;">Stock</th>
-                                    <th style="width: 9%;">Qty</th>
-                                    <th style="width: 15%;">Description</th>
-                                    <th style="width: 11%;">Price</th>
-                                    <th style="width: 9%;">Discount %</th>
-                                    <th style="width: 11%;">Amount</th>
-                                    <th style="width: 6%;"><i class="fas fa-trash"></i></th>
+                                    <th style="width: 8%;">Qty</th>
+                                    <th style="width: 12%;">Description</th>
+                                    <th style="width: 9%;">Price</th>
+                                    <th style="width: 6%;">Discount %</th>
+                                    <th style="width: 9%;">Amount</th>
+                                    <th style="width: 4%;"><i class="fas fa-trash"></i></th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -102,6 +105,8 @@
                                                      $vName = ' — ' . $vd['name'];
                                                  }
                                              }
+                                             $itemWhId = $item->warehouse_id ?: $selectedWh;
+                                             $itemBreakdown = $item->warehouse_breakdown ?? '';
                                          @endphp
                                          <select class="form-select product-select" style="width: 100%;">
                                              <option value="{{ $item->product_id }}|variant|{{ $itemColor }}" selected>{{ ($item->product->item_name ?? 'Product') . $vName }}</option>
@@ -112,6 +117,23 @@
                                          <input type="hidden" class="pack-qty-hidden" value="{{ $item->product->pieces_per_box ?? 1 }}">
                                      </td>
                                      <td><input type="text" class="form-control item-code-display text-center bg-light font-monospace" readonly value="{{ $item->product->item_code ?? '' }}" placeholder="—" tabindex="-1"></td>
+                                     <td class="col-wh">
+                                         <div class="d-flex align-items-center gap-1">
+                                             <select class="form-select form-select-sm row-warehouse-select fw-semibold" name="row_warehouse_id[]" data-selected="{{ $itemWhId }}" style="font-size:0.75rem; flex: 1; min-width: 0;">
+                                                 @foreach($whList as $wh)
+                                                     <option value="{{ $wh->id }}" {{ ($itemWhId == $wh->id) ? 'selected' : '' }}>
+                                                         {{ $wh->is_shop ? '🏪 ' : '🏢 ' }}{{ $wh->warehouse_name }}
+                                                     </option>
+                                                 @endforeach
+                                             </select>
+                                             <button type="button" class="btn btn-sm btn-outline-primary btn-split-wh px-1 py-0" title="Deliver from Multiple Locations (Shop & Warehouse)">
+                                                 <i class="fas fa-boxes" style="font-size: 0.72rem;"></i>
+                                             </button>
+                                         </div>
+                                         <input type="hidden" class="warehouse-breakdown-input" name="warehouse_breakdown[]" value="{{ is_string($itemBreakdown) ? $itemBreakdown : json_encode($itemBreakdown) }}">
+                                         <div class="mwh-applied-badge-wrap mt-1" style="display: none;"></div>
+                                         <div class="wh-stock-hint text-muted mt-1" style="font-size: 0.65rem; line-height: 1.2; display: none; cursor: pointer;" title="Click to split across warehouses"></div>
+                                     </td>
                                      @php
                                          $stockRec = \App\Models\WarehouseStock::where('warehouse_id', $item->warehouse_id ?? 1)
                                              ->where('product_id', $item->product_id)->first();
@@ -188,8 +210,10 @@
         </div>
     </div>
 </div>
+@include('admin_panel.sale.partials.multi_warehouse_modal')
 @endsection
 @section('js')
+@include('admin_panel.direct_dc.partials.warehouse_script')
 <script>
 $(document).ready(function() {
     function formatProduct(repo) {
@@ -318,11 +342,10 @@ $(document).ready(function() {
         $('#gridTotal').text(total.toFixed(2));
     }
 
-    $('#itemsTable tbody tr').each(function() {
-        calculateRow($(this));
-    });
+    const warehouseOptionsHtml = `@foreach($whList as $wh)<option value="{{ $wh->id }}" {{ $wh->id == $selectedWh ? 'selected' : '' }}>{{ $wh->is_shop ? '🏪 ' : '🏢 ' }}{{ addslashes($wh->warehouse_name) }}</option>@endforeach`;
 
     $('#addRow').click(function() {
+        var headerWhId = $('#warehouseSelect').val();
         var tr = '<tr>' +
             '<td><select class="form-select product-select" style="width: 100%;"></select>' +
             '<input type="hidden" name="product_id[]" class="product-id-hidden">' +
@@ -330,6 +353,15 @@ $(document).ready(function() {
             '<input type="hidden" class="size-mode-hidden">' +
             '<input type="hidden" class="pack-qty-hidden" value="1"></td>' +
             '<td><input type="text" class="form-control item-code-display text-center bg-light font-monospace" readonly placeholder="—" tabindex="-1"></td>' +
+            '<td class="col-wh">' +
+                '<div class="d-flex align-items-center gap-1">' +
+                    '<select class="form-select form-select-sm row-warehouse-select fw-semibold" name="row_warehouse_id[]" style="font-size:0.75rem; flex: 1; min-width: 0;">' + warehouseOptionsHtml + '</select>' +
+                    '<button type="button" class="btn btn-sm btn-outline-primary btn-split-wh px-1 py-0" title="Deliver from Multiple Locations (Shop & Warehouse)"><i class="fas fa-boxes" style="font-size: 0.72rem;"></i></button>' +
+                '</div>' +
+                '<input type="hidden" class="warehouse-breakdown-input" name="warehouse_breakdown[]" value="">' +
+                '<div class="mwh-applied-badge-wrap mt-1" style="display: none;"></div>' +
+                '<div class="wh-stock-hint text-muted mt-1" style="font-size: 0.65rem; line-height: 1.2; display: none; cursor: pointer;" title="Click to split across warehouses"></div>' +
+            '</td>' +
             '<td><input type="text" class="form-control stock-display text-center" readonly tabindex="-1"></td>' +
             '<td><input type="text" class="form-control display-qty-input" required value="1">' +
             '<input type="hidden" name="qty[]" class="real-qty-hidden" value="1">' +
@@ -341,10 +373,13 @@ $(document).ready(function() {
             '<td><button type="button" class="btn btn-danger btn-sm remove-row">X</button></td>' +
             '</tr>';
         var $tr = $(tr);
+        if (headerWhId) $tr.find('.row-warehouse-select').val(headerWhId);
         $('#itemsTable tbody').append($tr);
         initProductSelect2($tr.find('.product-select'));
         calculateRow($tr);
     });
+
+    DirectDcWarehouse.bindEvents(calculateRow);
 
     $(document).on('click', '.remove-row', function() {
         $(this).closest('tr').remove();
@@ -363,12 +398,16 @@ $(document).ready(function() {
         tr.find('.stock-display').val(data.stock !== undefined ? data.stock : 0);
         tr.find('.size-mode-hidden').val(data.size_mode || '');
         tr.find('.pack-qty-hidden').val(data.pieces_per_box || 1);
+        tr.removeData('product_warehouses');
+        tr.find('.warehouse-breakdown-input').val('');
+        tr.find('.mwh-applied-badge-wrap').html('').hide();
         
         var val = data.id;
+        var realId = val;
         
         if (val && typeof val === 'string' && val.includes('|variant|')) {
             var parts = val.split('|variant|');
-            var realId = parts[0];
+            realId = parts[0];
             var variantB64 = parts[1] || '';
             
             tr.find('.product-id-hidden').val(realId);
@@ -398,44 +437,55 @@ $(document).ready(function() {
                 }
             });
         }
-    });
-});
 
-$(document).ready(function() {
+        if (realId) {
+            DirectDcWarehouse.loadWarehousesForRow(tr, realId, tr.find('.row-warehouse-select').val() || $('#warehouseSelect').val());
+        }
+    });
+
+    // Initialize existing rows (stock per warehouse, split badges, fallback prices)
     $('#itemsTable tbody tr').each(function() {
         var tr = $(this);
+        var pid = tr.find('.product-id-hidden').val();
+        var rowWhId = tr.find('.row-warehouse-select').data('selected') || tr.find('.row-warehouse-select').val();
+        if (pid) {
+            DirectDcWarehouse.loadWarehousesForRow(tr, pid, rowWhId);
+        }
+
+        var rawBd = tr.find('.warehouse-breakdown-input').val();
+        if (rawBd && rawBd !== 'null' && rawBd !== '[]') {
+            try {
+                var parsedBd = JSON.parse(rawBd);
+                if (Array.isArray(parsedBd) && parsedBd.length > 1) {
+                    tr.data('warehouse_breakdown', parsedBd);
+                    DirectDcWarehouse.renderSplitBadge(tr, parsedBd);
+                }
+            } catch (e) {}
+        }
+
         var price = parseFloat(tr.find('.price-input').val()) || 0;
-        
-        if (price === 0) {
-            var val = tr.find('.product-select').val();
-            if (val) {
-                var parts = val.split('|variant|');
-                var realId = parts[0];
-                $.get('{{ route("get-price") }}', { product_id: realId }, function(res) {
-                    if (res && res.retail_price !== undefined) {
-                        var p = res.retail_price;
-                        var vdEncoded = tr.find('.variant-data-hidden').val();
-                        if (vdEncoded) {
-                            try {
-                                var vData;
-                                try {
-                                    vData = JSON.parse(atob(vdEncoded));
-                                } catch(e) {
-                                    vData = JSON.parse(vdEncoded);
-                                }
-                                if (vData.sale_price) p = vData.sale_price;
-                            } catch(e) {}
-                        }
-                        tr.find('.price-input').val(p);
-                        calculateRow(tr);
+        if (price === 0 && pid) {
+            $.get('{{ route("get-price") }}', { product_id: pid }, function(res) {
+                if (res && res.retail_price !== undefined) {
+                    var p = res.retail_price;
+                    var vdEncoded = tr.find('.variant-data-hidden').val();
+                    if (vdEncoded) {
+                        try {
+                            var vData;
+                            try { vData = JSON.parse(atob(vdEncoded)); } catch(e) { vData = JSON.parse(vdEncoded); }
+                            if (vData.sale_price) p = vData.sale_price;
+                        } catch(e) {}
                     }
-                });
-            }
+                    tr.find('.price-input').val(p);
+                    calculateRow(tr);
+                }
+            });
         } else {
             calculateRow(tr);
         }
     });
     calculateTotal();
+
     // Prevent form submission on Enter key press
     $('#dcEditForm').on('keydown', function(e) {
         if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {

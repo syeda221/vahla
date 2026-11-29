@@ -14,6 +14,7 @@ class DeliveryChallanItem extends Model
         'product_id',
         'description',
         'warehouse_id',
+        'warehouse_breakdown',
         'delivered_qty',
         'boxes',
         'loose_pieces',

@@ -2108,21 +2108,40 @@ class ReportingController extends Controller
     }
 
     /**
-     * Get the payment account name from voucher source
+     * Get the payment account name from voucher source.
+     * Payment vouchers credit Cash/Bank/Cheques Payable; Receipt vouchers debit Cash/Bank/Cheques in Hand.
      */
     private function getPaymentAccountName($sourceType, $sourceId)
     {
         try {
-            if ($sourceType === \App\Models\VoucherMaster::class && $sourceId) {
-                // Look at VoucherDetail for the debit side (cash/bank account)
-                $voucherDetail = \App\Models\VoucherDetail::where('voucher_master_id', $sourceId)
-                    ->where('debit', '>', 0)
-                    ->first();
-                if ($voucherDetail && $voucherDetail->account_id) {
-                    $account = \App\Models\Account::find($voucherDetail->account_id);
-                    return $account ? $account->title : '';
+            if (in_array($sourceType, ['VoucherMaster', \App\Models\VoucherMaster::class, 'App\Models\VoucherMaster'], true) && $sourceId) {
+                $vm = \App\Models\VoucherMaster::find($sourceId);
+                if (! $vm) {
+                    return '';
                 }
-            } elseif ($sourceType === \App\Models\PaymentVoucher::class && $sourceId) {
+
+                $side = ($vm->voucher_type === \App\Models\VoucherMaster::TYPE_PAYMENT) ? 'credit' : 'debit';
+                $excludedControlCodes = ['AR', 'AP', 'SALES', 'PURCHASE', 'PUR-EXP', 'GEN-EXP', 'DISC-EXP', 'DISC-INC', 'TAX-REC', 'WHT-PAY'];
+
+                $details = \App\Models\VoucherDetail::with('account')
+                    ->where('voucher_master_id', $sourceId)
+                    ->where($side, '>', 0)
+                    ->orderBy('id')
+                    ->get();
+
+                $preferred = $details->first(function ($detail) use ($excludedControlCodes) {
+                    return $detail->account && ! in_array($detail->account->account_code, $excludedControlCodes, true);
+                });
+
+                if ($preferred && $preferred->account) {
+                    return $preferred->account->title;
+                }
+
+                $fallback = $details->first();
+                if ($fallback && $fallback->account) {
+                    return $fallback->account->title;
+                }
+            } elseif (in_array($sourceType, ['PaymentVoucher', \App\Models\PaymentVoucher::class, 'App\Models\PaymentVoucher'], true) && $sourceId) {
                 $pv = \App\Models\PaymentVoucher::find($sourceId);
                 if ($pv && $pv->row_account_id) {
                     $account = \App\Models\Account::find($pv->row_account_id);
@@ -2133,6 +2152,93 @@ class ReportingController extends Controller
             // Silently fail
         }
         return '';
+    }
+
+    /**
+     * Format a single vendor ledger transaction row consistently for single and all-vendor views.
+     */
+    private function formatVendorLedgerRow(array $row, ?string $vendorName = null): array
+    {
+        $desc = $row['description'] ?? '';
+        $sourceType = $row['source_type'] ?? null;
+        $sourceId = $row['source_id'] ?? null;
+        $voucherRef = null;
+        $isPaymentVoucher = false;
+
+        if ($sourceType && in_array($sourceType, ['VoucherMaster', \App\Models\VoucherMaster::class, 'App\Models\VoucherMaster'], true)) {
+            $vm = \App\Models\VoucherMaster::find($sourceId);
+            if ($vm) {
+                $isPaymentVoucher = ($vm->voucher_type === \App\Models\VoucherMaster::TYPE_PAYMENT);
+                if (!empty($vm->remarks) && (
+                    $desc === 'Payment to vendor' ||
+                    $desc === 'Debit Payable' ||
+                    empty($desc) ||
+                    strpos($desc, 'Payment to') === 0
+                )) {
+                    $desc = $vm->remarks;
+                }
+                if (!empty($vm->voucher_no)) {
+                    $voucherRef = $vm->voucher_no;
+                }
+            }
+        }
+
+        $accountName = '';
+        if (($row['debit'] ?? 0) > 0 && $sourceType) {
+            $accountName = $this->getPaymentAccountName($sourceType, $sourceId);
+        }
+        if ($accountName && stripos($desc, '[A/C:') === false) {
+            $desc .= ' [A/C: ' . $accountName . ']';
+        }
+
+        $ref = '-';
+        if ($isPaymentVoucher && $voucherRef) {
+            // Keep the payment voucher number (e.g. PA-2026-0023) as Ref even if remarks list settled PINV numbers
+            $ref = $voucherRef;
+        } elseif (preg_match('/(PINV-[\w-]+|PUR-[\w-]+|PO-[\w-]+|TAX-[\w-]+|INV-[\w-]+|SO-[\w-]+|PRET-[\w-]+|PVID-[\w-]+|RVID-[\w-]+|PA-[\w-]+|PV-[\w-]+|RV-[\w-]+|JV-[\w-]+)/i', $desc, $matches)) {
+            $ref = strtoupper(rtrim($matches[1], '],.)'));
+        } elseif (preg_match('/(?:Bill|Invoice|Receipt|Ref)[\s:#]+([A-Za-z0-9\-_]+)/i', $desc, $matches)) {
+            $ref = strtoupper(rtrim($matches[1], '],.)'));
+        } elseif (preg_match('/(?:Purchase\s+Invoice|Purchase\s+Return|Payment\s+Voucher|Receipt\s+Voucher)[\s:#]+([A-Za-z0-9\-_]+)/i', $desc, $matches)) {
+            $ref = strtoupper(rtrim($matches[1], '],.)'));
+        }
+
+        if ($ref === '-') {
+            if ($voucherRef) {
+                $ref = $voucherRef;
+            } elseif ($sourceType && in_array($sourceType, ['PaymentVoucher', \App\Models\PaymentVoucher::class, 'App\Models\PaymentVoucher'], true)) {
+                $pv = \App\Models\PaymentVoucher::find($sourceId);
+                if ($pv && $pv->pvid) {
+                    $ref = $pv->pvid;
+                }
+            }
+        }
+
+        $entryDate = $row['date'];
+        if ($entryDate instanceof \Carbon\Carbon) {
+            $formattedDate = $entryDate->format('d-M-Y');
+            $sortDate = $entryDate->format('Y-m-d');
+        } else {
+            $parsedDate = \Carbon\Carbon::parse($entryDate);
+            $formattedDate = $parsedDate->format('d-M-Y');
+            $sortDate = $parsedDate->format('Y-m-d');
+        }
+
+        $formatted = [
+            'sort_date' => $sortDate,
+            'date' => $formattedDate,
+            'invoice' => $ref,
+            'description' => $desc,
+            'debit' => $row['debit'] ?? 0,
+            'credit' => $row['credit'] ?? 0,
+            'balance' => $row['balance'] ?? 0,
+        ];
+
+        if ($vendorName !== null) {
+            $formatted['vendor_name'] = $vendorName;
+        }
+
+        return $formatted;
     }
 
     public function vendor_ledger_report()
@@ -2190,70 +2296,7 @@ class ReportingController extends Controller
                 $totalOpening += $ledgerData['opening_balance'];
 
                 foreach ($ledgerData['transactions'] as $row) {
-                    $desc = $row['description'] ?? '';
-                    $sourceType = $row['source_type'] ?? null;
-                    $sourceId = $row['source_id'] ?? null;
-                    $voucherRef = null;
-
-                    if ($sourceType && in_array($sourceType, ['VoucherMaster', \App\Models\VoucherMaster::class, 'App\Models\VoucherMaster'])) {
-                        $vm = \App\Models\VoucherMaster::find($sourceId);
-                        if ($vm) {
-                            if (!empty($vm->remarks) && ($desc === 'Payment to vendor' || empty($desc) || strpos($desc, 'Payment to') === 0)) {
-                                $desc = $vm->remarks;
-                            }
-                            if (!empty($vm->voucher_no)) {
-                                $voucherRef = $vm->voucher_no;
-                            }
-                        }
-                    }
-
-                    $accountName = '';
-                    if ($row['debit'] > 0 && $sourceType) {
-                        $accountName = $this->getPaymentAccountName($sourceType, $sourceId);
-                    }
-                    if ($accountName) {
-                        $desc .= ' [A/C: ' . $accountName . ']';
-                    }
-
-                    $ref = '-';
-                    if (preg_match('/(PINV-[\w-]+|PUR-[\w-]+|PO-[\w-]+|TAX-[\w-]+|INV-[\w-]+|SO-[\w-]+|PRET-[\w-]+|PVID-[\w-]+|RVID-[\w-]+|PA-[\w-]+|PV-[\w-]+|RV-[\w-]+|JV-[\w-]+)/i', $desc, $matches)) {
-                        $ref = strtoupper(rtrim($matches[1], '],.)'));
-                    } elseif (preg_match('/(?:Bill|Invoice|Receipt|Ref)[\s:#]+([A-Za-z0-9\-_]+)/i', $desc, $matches)) {
-                        $ref = strtoupper(rtrim($matches[1], '],.)'));
-                    } elseif (preg_match('/(?:Purchase\s+Invoice|Purchase\s+Return|Payment\s+Voucher|Receipt\s+Voucher)[\s:#]+([A-Za-z0-9\-_]+)/i', $desc, $matches)) {
-                        $ref = strtoupper(rtrim($matches[1], '],.)'));
-                    }
-
-                    if ($ref === '-') {
-                        if ($voucherRef) {
-                            $ref = $voucherRef;
-                        } elseif ($sourceType && in_array($sourceType, ['PaymentVoucher', \App\Models\PaymentVoucher::class])) {
-                            $pv = \App\Models\PaymentVoucher::find($sourceId);
-                            if ($pv && $pv->pvid) {
-                                $ref = $pv->pvid;
-                            }
-                        }
-                    }
-
-                    $entryDate = $row['date'];
-                    if ($entryDate instanceof \Carbon\Carbon) {
-                        $formattedDate = $entryDate->format('d-M-Y');
-                        $sortDate = $entryDate->format('Y-m-d');
-                    } else {
-                        $formattedDate = \Carbon\Carbon::parse($entryDate)->format('d-M-Y');
-                        $sortDate = \Carbon\Carbon::parse($entryDate)->format('Y-m-d');
-                    }
-
-                    $allTransactions[] = [
-                        'sort_date' => $sortDate,
-                        'date' => $formattedDate,
-                        'invoice' => $ref,
-                        'description' => $desc,
-                        'vendor_name' => $vendorName,
-                        'debit' => $row['debit'] ?? 0,
-                        'credit' => $row['credit'] ?? 0,
-                        'balance' => $row['balance'] ?? 0,
-                    ];
+                    $allTransactions[] = $this->formatVendorLedgerRow($row, $vendorName);
                 }
 
                 $totalClosing += $ledgerData['closing_balance'] ?? $ledgerData['opening_balance'];
@@ -2289,66 +2332,7 @@ class ReportingController extends Controller
         $ledgerData = $balanceService->getVendorLedger($vendorId, $start, $end);
 
         $transactions = collect($ledgerData['transactions'])->map(function ($row) {
-            $desc = $row['description'] ?? '';
-            $sourceType = $row['source_type'] ?? null;
-            $sourceId = $row['source_id'] ?? null;
-            $voucherRef = null;
-
-            if ($sourceType && in_array($sourceType, ['VoucherMaster', \App\Models\VoucherMaster::class, 'App\Models\VoucherMaster'])) {
-                $vm = \App\Models\VoucherMaster::find($sourceId);
-                if ($vm) {
-                    if (!empty($vm->remarks) && ($desc === 'Payment to vendor' || empty($desc) || strpos($desc, 'Payment to') === 0)) {
-                        $desc = $vm->remarks;
-                    }
-                    if (!empty($vm->voucher_no)) {
-                        $voucherRef = $vm->voucher_no;
-                    }
-                }
-            }
-
-            $accountName = '';
-            if ($row['debit'] > 0 && $sourceType) {
-                $accountName = $this->getPaymentAccountName($sourceType, $sourceId);
-            }
-            if ($accountName) {
-                $desc .= ' [A/C: ' . $accountName . ']';
-            }
-
-            $ref = '-';
-            if (preg_match('/(PINV-[\w-]+|PUR-[\w-]+|PO-[\w-]+|TAX-[\w-]+|INV-[\w-]+|SO-[\w-]+|PRET-[\w-]+|PVID-[\w-]+|RVID-[\w-]+|PA-[\w-]+|PV-[\w-]+|RV-[\w-]+|JV-[\w-]+)/i', $desc, $matches)) {
-                $ref = strtoupper(rtrim($matches[1], '],.)'));
-            } elseif (preg_match('/(?:Bill|Invoice|Receipt|Ref)[\s:#]+([A-Za-z0-9\-_]+)/i', $desc, $matches)) {
-                $ref = strtoupper(rtrim($matches[1], '],.)'));
-            } elseif (preg_match('/(?:Purchase\s+Invoice|Purchase\s+Return|Payment\s+Voucher|Receipt\s+Voucher)[\s:#]+([A-Za-z0-9\-_]+)/i', $desc, $matches)) {
-                $ref = strtoupper(rtrim($matches[1], '],.)'));
-            }
-
-            if ($ref === '-') {
-                if ($voucherRef) {
-                    $ref = $voucherRef;
-                } elseif ($sourceType && in_array($sourceType, ['PaymentVoucher', \App\Models\PaymentVoucher::class])) {
-                    $pv = \App\Models\PaymentVoucher::find($sourceId);
-                    if ($pv && $pv->pvid) {
-                        $ref = $pv->pvid;
-                    }
-                }
-            }
-
-            $entryDate = $row['date'];
-            if ($entryDate instanceof \Carbon\Carbon) {
-                $formattedDate = $entryDate->format('d-M-Y');
-            } else {
-                $formattedDate = \Carbon\Carbon::parse($entryDate)->format('d-M-Y');
-            }
-
-            return [
-                'date' => $formattedDate,
-                'invoice' => $ref,
-                'description' => $desc,
-                'debit' => $row['debit'] ?? 0,
-                'credit' => $row['credit'] ?? 0,
-                'balance' => $row['balance'] ?? 0,
-            ];
+            return $this->formatVendorLedgerRow($row);
         });
 
         return response()->json([
@@ -2377,7 +2361,13 @@ class ReportingController extends Controller
         // 1. Current Assets
         // Cash in Hand (head_id = 1)
         // Cash at Bank (Usually head_id = 1, we can split them if we can identify them, but we'll show all assets)
-        $assetAccounts = DB::table('accounts')->whereIn('head_id', [1, 2])->get();
+        $assetAccounts = DB::table('accounts')
+            ->whereIn('head_id', [1, 2])
+            ->where(function ($q) {
+                $q->whereNull('account_code')
+                    ->orWhereNotIn('account_code', ['AP', 'CHQ-002']);
+            })
+            ->get();
         $cashAccounts = [];
         $totalCashBank = 0;
 

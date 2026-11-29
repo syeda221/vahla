@@ -618,9 +618,8 @@ class BalanceService
      */
     public function getAccountsReceivableId(): int
     {
-        $account = Account::where('title', 'like', '%Receivable%')
-            ->orWhere('account_code', 'AR')
-            ->first();
+        $account = Account::where('account_code', 'AR')->first()
+            ?? Account::where('title', 'Accounts Receivable')->first();
 
         if (! $account) {
             $account = Account::create([
@@ -641,9 +640,9 @@ class BalanceService
      */
     public function getSalesRevenueId(): int
     {
-        $account = Account::where('title', 'like', '%Sales%')
-            ->orWhere('account_code', 'SALES')
-            ->first();
+        $account = Account::where('account_code', 'SALES')->first()
+            ?? Account::where('title', 'Sales Revenue')->first()
+            ?? Account::where('title', 'like', '%Sales%')->first();
 
         if (! $account) {
             $account = Account::create([
@@ -664,9 +663,10 @@ class BalanceService
      */
     public function getCashAccountId(): int
     {
-        $account = Account::where('title', 'like', '%Cash%')
-            ->orWhere('account_code', 'CASH')
-            ->first();
+        $account = Account::where('account_code', 'CASH')->first()
+            ?? Account::where('title', 'Cash IN HAND')->first()
+            ?? Account::where('title', 'Cash Account')->first()
+            ?? Account::where('title', 'like', '%Cash%')->first();
 
         if (! $account) {
             $account = Account::create([
@@ -684,22 +684,20 @@ class BalanceService
 
     /**
      * Get Accounts Payable account ID (Liability)
-     * Auto-creates if missing.
+     * Auto-creates if missing. Must never match 'Cheques Payable' (CHQ-002).
      */
     public function getAccountsPayableId(): int
     {
-        $account = Account::where('title', 'like', '%Payable%')
-            ->orWhere('account_code', 'AP')
-            ->first();
+        $account = Account::where('account_code', 'AP')->first()
+            ?? Account::where('title', 'Accounts Payable')->first();
 
         if (! $account) {
             \Log::info("BalanceService: 'Accounts Payable' missing, creating it.");
-            // Ideally should find a Liability Head, but for now create without head or default
             $account = Account::create([
                 'title' => 'Accounts Payable',
                 'account_code' => 'AP',
                 'type' => 'Credit', // Liability is Cr nature
-                'head_id' => null, // Or look for Liability head
+                'head_id' => null,
                 'opening_balance' => 0,
                 'status' => 1,
                 'is_active' => 1,
@@ -715,11 +713,10 @@ class BalanceService
      */
     public function getPurchaseExpenseId(): int
     {
-        $account = Account::where('title', 'like', '%Purchase%')
-            ->orWhere('title', 'like', '%Cost of Goods%')
-            ->orWhere('account_code', 'PURCHASE')
-            ->orWhere('account_code', 'COGS')
-            ->first();
+        $account = Account::whereIn('account_code', ['PUR-EXP', 'PURCHASE', 'COGS'])->first()
+            ?? Account::where('title', 'Purchase Expense')->first()
+            ?? Account::where('title', 'like', '%Purchase%')->first()
+            ?? Account::where('title', 'like', '%Cost of Goods%')->first();
 
         if (! $account) {
             \Log::info("BalanceService: 'Purchase Expense' missing, creating it.");
