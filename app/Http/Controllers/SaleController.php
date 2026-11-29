@@ -1309,13 +1309,50 @@ class SaleController extends Controller
         // 2. Data for Dropdowns (Same as addsale)
         $customer = Customer::all();
         $warehouse = Warehouse::all();
+        \App\Models\InvoiceSeries::ensureStandardSeries();
+
+        $isConvertToSale = request()->has('convert_to_sale');
+        $isConvertToSo = request()->has('convert_to_so');
+
         $exclude = ['PO', 'PINV', 'DC', 'DDC', 'DGRN', 'GRN', 'SR', 'PRET', 'SQ', 'INVSLE'];
-        if ($sale->sale_type !== 'quotation') $exclude[] = 'QUO';
-        if ($sale->sale_type !== 'sales_order' && $sale->sale_type !== 'quotation') $exclude[] = 'SO';
-        
-        $allSeries = \App\Models\InvoiceSeries::whereNotIn('prefix', $exclude)->orderByRaw("is_default DESC, id ASC")->get();
+        if ($isConvertToSale || $sale->sale_type !== 'quotation') {
+            $exclude[] = 'QUO';
+        }
+        if ($isConvertToSale || ($sale->sale_type !== 'sales_order' && $sale->sale_type !== 'quotation')) {
+            $exclude[] = 'SO';
+        }
+
+        $allSeries = \App\Models\InvoiceSeries::whereNotIn('prefix', $exclude)
+            ->orderByRaw("CASE WHEN prefix = 'INV' THEN 0 ELSE 1 END, is_default DESC, id ASC")
+            ->get();
         $defaultSeries = $allSeries->where('is_default', 1)->first() ?: $allSeries->first();
-        $activePrefix = $defaultSeries ? $defaultSeries->prefix : 'INV';
+
+        if ($isConvertToSo) {
+            $activePrefix = 'SO';
+        } elseif ($isConvertToSale) {
+            $activePrefix = $defaultSeries ? strtoupper($defaultSeries->prefix) : 'INV';
+        } else {
+            $detectedPrefix = null;
+            if (!empty($sale->invoice_no) && preg_match('/^([A-Za-z0-9]+)-/', trim($sale->invoice_no), $m)) {
+                $detectedPrefix = strtoupper($m[1]);
+            }
+
+            if ($sale->sale_type === 'quotation') {
+                $activePrefix = $detectedPrefix ?? 'QUO';
+            } elseif ($sale->sale_type === 'sales_order') {
+                $activePrefix = $detectedPrefix ?? 'SO';
+            } else {
+                $activePrefix = $detectedPrefix ?? ($defaultSeries ? strtoupper($defaultSeries->prefix) : 'INV');
+                if (!$allSeries->contains(fn($s) => strtoupper((string) $s->prefix) === $activePrefix)) {
+                    $existingPrefixSeries = \App\Models\InvoiceSeries::where('prefix', $activePrefix)->first();
+                    $allSeries->push($existingPrefixSeries ?: (object) [
+                        'prefix' => $activePrefix,
+                        'next_number' => 1,
+                        'padding' => 4,
+                    ]);
+                }
+            }
+        }
         $recentProducts = Product::where('is_active', true)->orderBy('item_code', 'asc')->take(24)->get();
 
         // Filter accounts (Cash/Bank) for Receipt Voucher
@@ -1558,9 +1595,12 @@ class SaleController extends Controller
                 $sale->due_date = null;
             }
 
-            $invInput = $request->input('Invoice_no') ?: $request->input('invoice_no');
+            $invInput = trim((string) ($request->input('Invoice_no') ?: $request->input('invoice_no') ?: ''));
+            $chosenPrefix = trim((string) ($request->input('invoice_series_prefix') ?: $request->input('prefix') ?: ''));
             $tType = $request->sale_type ?? ($sale->sale_type ?? 'direct_sale');
-            $defaultPref = ($tType === 'quotation') ? 'QUO' : (($tType === 'sales_order') ? 'SO' : 'INV');
+            $defaultPref = $chosenPrefix !== ''
+                ? strtoupper($chosenPrefix)
+                : (($tType === 'quotation') ? 'QUO' : (($tType === 'sales_order') ? 'SO' : 'INV'));
 
             if ($isNew) {
                 $targetNo = \App\Models\InvoiceSeries::normalizeNumber($invInput, $defaultPref);

@@ -125,8 +125,23 @@
             border-top-left-radius: 6px !important;
             border-bottom-left-radius: 6px !important;
             height: 32px !important;
-            padding: 0 10px !important;
+            padding: 0 8px 0 10px !important;
             font-size: 0.78rem !important;
+            cursor: pointer !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            gap: 4px !important;
+            box-shadow: 0 1px 2px rgba(2, 132, 199, 0.2) !important;
+            transition: all 0.15s ease !important;
+        }
+        .invoice-group .btn-prefix:hover,
+        .invoice-group .btn-prefix:focus {
+            background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%) !important;
+            color: #ffffff !important;
+            box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.35) !important;
+        }
+        .invoice-group .btn-prefix::after {
+            display: none !important;
         }
 
         .invoice-group .btn-refresh {
@@ -676,105 +691,54 @@
                                 <i class="{{ request()->has('convert_to_so') ? 'fas fa-shopping-bag' : (request()->has('convert_to_sale') ? 'fas fa-receipt' : ($sale->sale_type === 'quotation' ? 'fas fa-file-contract' : 'fas fa-receipt')) }} text-primary"></i> 
                                 {{ request()->has('convert_to_so') ? 'SO NO.' : (request()->has('convert_to_sale') ? 'INVOICE NO.' : ($sale->sale_type === 'quotation' ? 'QUOTATION NO.' : ($sale->sale_type === 'sales_order' ? 'SO NO.' : 'INVOICE NO.'))) }}
                             </label>
-                            @if(request()->has('convert_to_sale'))
-                                <div class="input-group input-group-sm invoice-group">
-                                    <button class="btn btn-prefix dropdown-toggle d-flex align-items-center gap-1" 
-                                            type="button" 
-                                            id="btnInvoicePrefix" 
-                                            data-toggle="dropdown"
-                                            data-bs-toggle="dropdown" 
-                                            aria-haspopup="true" 
-                                            aria-expanded="false"
-                                            title="Click to choose series">
-                                        <span id="activePrefixLabel">{{ $activePrefix ?? 'INV' }}</span>
-                                        <i class="fas fa-caret-down" style="font-size: 0.72rem; opacity: 0.85;"></i>
-                                    </button>
-                                    <ul class="dropdown-menu shadow-lg p-1 border-0" id="dropdownInvoiceSeriesList" aria-labelledby="btnInvoicePrefix" style="min-width: 220px; font-size: 0.82rem; z-index: 1050;">
-                                        <li class="dropdown-header py-1 text-uppercase fw-bold text-muted small" style="font-size: 10px; letter-spacing: 0.5px;">Choose Series</li>
-                                        @php
-                                            $curPref = $activePrefix ?? 'INV';
-                                            $allowedSeries = [
-                                                'INV' => ['label' => 'Standard Invoice', 'padding' => 4],
-                                                'TAX' => ['label' => 'Tax Invoice', 'padding' => 3],
-                                                'CO'  => ['label' => 'Company Invoice', 'padding' => 3],
-                                            ];
-                                        @endphp
-                                        @foreach($allowedSeries as $p => $meta)
-                                            @php
-                                                $sObj = isset($allSeries) ? $allSeries->firstWhere('prefix', $p) : null;
-                                                $nextNo = $sObj ? $sObj->next_number : 1;
-                                                $pad = $sObj ? $sObj->padding : $meta['padding'];
-                                                $isActive = ($curPref == $p);
-                                            @endphp
-                                            <li>
-                                                <a class="dropdown-item fw-bold py-2 px-3 d-flex align-items-center justify-content-between {{ $isActive ? 'text-primary active bg-light' : 'text-dark' }}" 
-                                                   href="javascript:void(0)" 
-                                                   data-prefix="{{ $p }}" 
-                                                   data-next="{{ $nextNo }}" 
-                                                   data-padding="{{ $pad }}">
-                                                    <div class="d-flex align-items-center gap-2">
-                                                        @if($isActive) 
-                                                            <i class="fas fa-check-circle text-primary"></i> 
-                                                        @else
-                                                            <i class="far fa-circle text-muted" style="font-size: 11px;"></i>
-                                                        @endif
-                                                        <div>
-                                                            <span class="badge bg-primary text-white font-monospace px-2 py-1 me-1">{{ $p }}</span>
-                                                            <span class="small fw-semibold">{{ $p }} Series</span>
-                                                        </div>
-                                                    </div>
-                                                    <span class="text-muted small font-monospace">({{ $pad }}d)</span>
-                                                </a>
-                                            </li>
-                                        @endforeach
-                                        <li><hr class="dropdown-divider m-0"></li>
-                                        <li>
-                                            <a class="dropdown-item fw-bold py-2 text-center text-success bg-light" href="javascript:void(0)" id="btnOpenAddSeriesModal" style="border-bottom-left-radius: 4px; border-bottom-right-radius: 4px;">
-                                                <i class="fas fa-plus me-1"></i> Add
-                                            </a>
-                                        </li>
-                                    </ul>
-                                    <input type="text" class="form-control text-center fw-bold bg-white" name="Invoice_no" id="inputInvoiceNo" value="{{ \App\Models\InvoiceSeries::generateNextNo($activePrefix ?? 'INV') }}" placeholder="e.g. INV-0001" style="font-family: 'JetBrains Mono', monospace; font-size: 0.8rem;" title="Aap custom invoice number enter kar sakte hain">
-                                    <button class="btn btn-refresh" 
-                                            type="button" 
-                                            id="btnRefreshInvoiceNo" 
-                                            title="Regenerate Invoice Number">
-                                        <i class="fas fa-sync-alt" id="iconRefreshInvoice"></i>
-                                    </button>
-                                </div>
-                            @elseif(request()->has('convert_to_so'))
-                                <div class="input-group input-group-sm invoice-group">
-                                    <span class="btn btn-prefix d-flex align-items-center justify-content-center fw-bold" style="cursor: default; pointer-events: none; border-top-right-radius: 0; border-bottom-right-radius: 0;">
-                                        <span id="activePrefixLabel">SO</span>
-                                    </span>
-                                    <input type="text" class="form-control text-center fw-bold bg-white" name="Invoice_no" id="inputInvoiceNo" value="{{ \App\Models\InvoiceSeries::generateNextNo('SO') }}" placeholder="e.g. SO-0001" style="font-family: 'JetBrains Mono', monospace; font-size: 0.8rem;" title="Aap custom Sales Order number enter kar sakte hain">
-                                    <button class="btn btn-refresh" 
-                                            type="button" 
-                                            id="btnRefreshInvoiceNo" 
-                                            title="Regenerate Order Number">
-                                        <i class="fas fa-sync-alt" id="iconRefreshInvoice"></i>
-                                    </button>
-                                </div>
-                            @else
-                                @php
-                                    $displayDocNo = $sale->invoice_no;
-                                    if (!$displayDocNo) {
-                                        if ($sale->sale_type === 'sales_order' && $sale->sale_status !== 'posted') {
-                                            $displayDocNo = 'SO-' . str_pad($sale->id, 4, '0', STR_PAD_LEFT);
-                                        } elseif ($sale->sale_type === 'quotation') {
-                                            $displayDocNo = 'QUO-' . str_pad($sale->id, 4, '0', STR_PAD_LEFT);
-                                        } else {
-                                            $displayDocNo = '#' . $sale->id;
-                                        }
+                            @php
+                                $isConvertSale = request()->has('convert_to_sale');
+                                $isConvertSo = request()->has('convert_to_so');
+                                $editPrefix = $isConvertSo
+                                    ? 'SO'
+                                    : ($isConvertSale
+                                        ? ($activePrefix ?? 'INV')
+                                        : ($activePrefix ?? ($sale->sale_type === 'quotation' ? 'QUO' : ($sale->sale_type === 'sales_order' ? 'SO' : 'INV'))));
+
+                                $displayDocNo = $sale->invoice_no;
+                                if (!$displayDocNo) {
+                                    if ($sale->sale_type === 'sales_order' && $sale->sale_status !== 'posted') {
+                                        $displayDocNo = 'SO-' . str_pad($sale->id, 4, '0', STR_PAD_LEFT);
+                                    } elseif ($sale->sale_type === 'quotation') {
+                                        $displayDocNo = 'QUO-' . str_pad($sale->id, 4, '0', STR_PAD_LEFT);
+                                    } else {
+                                        $displayDocNo = '#' . $sale->id;
                                     }
-                                @endphp
-                                <div class="input-group input-group-sm invoice-group">
+                                }
+
+                                $initialDocNo = $isConvertSo
+                                    ? \App\Models\InvoiceSeries::generateNextNo('SO')
+                                    : ($isConvertSale
+                                        ? \App\Models\InvoiceSeries::generateNextNo($editPrefix)
+                                        : $displayDocNo);
+
+                                $showSeriesDropdown = $isConvertSale || (!$isConvertSo && !in_array($sale->sale_type, ['quotation', 'sales_order']));
+                            @endphp
+                            <input type="hidden" name="prefix" id="activeInvoicePrefixInput" value="{{ $editPrefix }}">
+                            <div class="input-group input-group-sm invoice-group">
+                                @if($showSeriesDropdown)
+                                    @include('admin_panel.sale.partials.invoice_series_dropdown', [
+                                        'allSeries' => $allSeries ?? collect(),
+                                        'activePrefix' => $editPrefix,
+                                    ])
+                                @else
                                     <span class="btn btn-prefix d-flex align-items-center justify-content-center fw-bold" style="cursor: default; pointer-events: none; border-top-right-radius: 0; border-bottom-right-radius: 0;">
-                                        <span id="activePrefixLabel">{{ $sale->sale_type === 'quotation' ? 'QUO' : ($sale->sale_type === 'sales_order' ? 'SO' : 'INV') }}</span>
+                                        <span id="activePrefixLabel">{{ $editPrefix }}</span>
                                     </span>
-                                    <input type="text" class="form-control text-center fw-bold bg-white" name="Invoice_no" id="inputInvoiceNo" value="{{ $displayDocNo }}" placeholder="Document #" style="font-family: 'JetBrains Mono', monospace; font-size: 0.8rem;" title="Aap document number change kar sakte hain">
-                                </div>
-                            @endif
+                                @endif
+                                <input type="text" class="form-control text-center fw-bold bg-white" name="Invoice_no" id="inputInvoiceNo" value="{{ $initialDocNo }}" placeholder="e.g. INV-0001" style="font-family: 'JetBrains Mono', monospace; font-size: 0.8rem;" title="Aap series change kar sakte hain ya custom document number enter kar sakte hain">
+                                <button class="btn btn-refresh"
+                                        type="button"
+                                        id="btnRefreshInvoiceNo"
+                                        title="Regenerate Number">
+                                    <i class="fas fa-sync-alt" id="iconRefreshInvoice"></i>
+                                </button>
+                            </div>
                         </div>
 
                         <!-- Date -->
@@ -2097,63 +2061,6 @@
                 });
             });
 
-            // ══════════════════════════════════════════════════════════════
-            // INVOICE SERIES MANAGEMENT LOGIC
-            let currentInvoicePrefix = '{{ request()->has("convert_to_so") ? "SO" : ($activePrefix ?? "INV") }}';
-
-            function fetchNextInvoiceNo(prefix) {
-                $('#iconRefreshInvoice').addClass('fa-spin text-primary');
-                $.ajax({
-                    url: "{{ route('invoice_series.generate_no') }}",
-                    type: "GET",
-                    data: { prefix: prefix },
-                    success: function(res) {
-                        if (res.invoice_no) {
-                            $('#inputInvoiceNo').val(res.invoice_no);
-                        }
-                    },
-                    complete: function() {
-                        setTimeout(() => {
-                            $('#iconRefreshInvoice').removeClass('fa-spin text-primary');
-                        }, 400);
-                    }
-                });
-            }
-
-            // Dropdown Item Click Handler
-            $(document).on('click', '#dropdownInvoiceSeriesList a[data-prefix]', function(e) {
-                e.preventDefault();
-                let prefix = $(this).data('prefix');
-                if (!prefix) return;
-
-                currentInvoicePrefix = prefix;
-                $('#activePrefixLabel').text(prefix);
-
-                // Update active highlight and radio circle icons in dropdown
-                $('#dropdownInvoiceSeriesList a[data-prefix]').removeClass('text-primary active bg-light').addClass('text-dark');
-                $('#dropdownInvoiceSeriesList a[data-prefix]').find('.fa-check-circle')
-                    .removeClass('fas fa-check-circle text-primary')
-                    .addClass('far fa-circle text-muted')
-                    .css('font-size', '11px');
-
-                $(this).removeClass('text-dark').addClass('text-primary active bg-light');
-                $(this).find('.fa-circle')
-                    .removeClass('far fa-circle text-muted')
-                    .addClass('fas fa-check-circle text-primary')
-                    .css('font-size', '');
-
-                // Hide dropdown menu
-                $('#dropdownInvoiceSeriesList').removeClass('show');
-
-                fetchNextInvoiceNo(prefix);
-            });
-
-            // Refresh Invoice No Handler
-            $(document).on('click', '#btnRefreshInvoiceNo', function() {
-                fetchNextInvoiceNo(currentInvoicePrefix);
-            });
-
-
             setTimeout(() => {
                 $('#pageLoader').addClass('d-none');
             }, 300);
@@ -2161,46 +2068,8 @@
     </script>
 
 @include('admin_panel.sale.partials.linked_products_modal')
-
-<div class="modal fade" id="modalAddInvoiceSeries" tabindex="-1" aria-labelledby="modalAddInvoiceSeriesLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-sm">
-            <div class="modal-content border-0 shadow-lg rounded-4">
-                <div class="modal-header border-bottom bg-light px-3 py-2">
-                    <h6 class="modal-title fw-bold text-dark mb-0" id="modalAddInvoiceSeriesLabel">
-                        <i class="fas fa-barcode text-success me-1"></i> Add Invoice Series
-                    </h6>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <form id="formAddInvoiceSeries">
-                    @csrf
-                    <div class="modal-body p-3">
-                        <div class="mb-2">
-                            <label class="form-label small fw-bold text-secondary mb-1">Prefix (e.g., SQ, POS, TAX, CO)</label>
-                            <input type="text" name="prefix" id="seriesPrefixInput" class="form-control form-control-sm text-uppercase fw-bold" placeholder="e.g. SQ" required style="letter-spacing: 1px;">
-                        </div>
-                        <div class="mb-2">
-                            <label class="form-label small fw-bold text-secondary mb-1">Starting Number (Counter)</label>
-                            <input type="number" name="next_number" id="seriesNextNumInput" class="form-control form-control-sm fw-bold text-primary" placeholder="e.g. 1" min="1" value="1" required>
-                        </div>
-                        <div class="mb-2">
-                            <label class="form-label small fw-bold text-secondary mb-1">Padding Length (Zero Digits)</label>
-                            <select name="padding" id="seriesPaddingSelect" class="form-select form-select-sm fw-bold">
-                                <option value="3">3 Digits (e.g., 001)</option>
-                                <option value="4" selected>4 Digits (e.g., 0001)</option>
-                                <option value="6">6 Digits (e.g., 000001)</option>
-                                <option value="8">8 Digits (e.g., 00000001)</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="modal-footer bg-light border-top p-2 px-3">
-                        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal" data-dismiss="modal">Cancel</button>
-                        <button type="submit" class="btn btn-success btn-sm fw-bold px-3" id="btnSaveSeries">
-                            <i class="fas fa-save me-1"></i> Save &amp; Select
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    </div>
+@include('admin_panel.sale.partials.invoice_series_modal_and_script', [
+    'initialPrefix' => request()->has('convert_to_so') ? 'SO' : ($activePrefix ?? ($sale->sale_type === 'quotation' ? 'QUO' : ($sale->sale_type === 'sales_order' ? 'SO' : 'INV'))),
+])
 
 @endsection
