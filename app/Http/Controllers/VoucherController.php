@@ -904,6 +904,431 @@ class VoucherController extends Controller
         return view('admin_panel.vochers.payment_vochers.all_payment_vochers', compact('receipts'));
     }
 
+    public function editPaymentVoucher($id)
+    {
+        $voucherMaster = \App\Models\VoucherMaster::where('id', $id)
+            ->where('voucher_type', \App\Models\VoucherMaster::TYPE_PAYMENT)
+            ->first();
+
+        $legacyPayment = null;
+        if ($voucherMaster) {
+            $legacyPayment = PaymentVoucher::where('pvid', $voucherMaster->voucher_no)
+                ->orWhere('remarks', 'like', "%{$voucherMaster->voucher_no}%")
+                ->first();
+            if (!$legacyPayment && preg_match('/Ref:\s*([^)]+)/', $voucherMaster->remarks ?? '', $m)) {
+                $legacyPayment = PaymentVoucher::where('pvid', trim($m[1]))->first();
+            }
+            if (!$legacyPayment && $voucherMaster->remarks) {
+                $legacyPayment = PaymentVoucher::where('remarks', $voucherMaster->remarks)
+                    ->where('total_amount', $voucherMaster->total_amount)
+                    ->first();
+            }
+        } else {
+            $legacyPayment = PaymentVoucher::find($id);
+            if ($legacyPayment) {
+                $voucherMaster = \App\Models\VoucherMaster::where('voucher_type', \App\Models\VoucherMaster::TYPE_PAYMENT)
+                    ->where(function($q) use ($legacyPayment) {
+                        $q->where('voucher_no', $legacyPayment->pvid)
+                          ->orWhere('remarks', 'like', "%{$legacyPayment->pvid}%");
+                    })
+                    ->first();
+            }
+        }
+
+        if (!$voucherMaster && !$legacyPayment) {
+            return redirect()->route('all_Payment_vochers')->with('error', 'Payment Voucher not found.');
+        }
+
+        $narrations = \App\Models\Narration::where('expense_head', 'Payment voucher')
+            ->pluck('narration', 'id');
+        $AccountHeads = AccountHead::whereIn('name', ['Cash', 'bank', 'cash', 'Bank'])->get();
+
+        $voucherId = $voucherMaster ? $voucherMaster->id : $legacyPayment->id;
+        $voucherNo = $voucherMaster ? $voucherMaster->voucher_no : $legacyPayment->pvid;
+        $receiptDate = $legacyPayment ? $legacyPayment->receipt_date : ($voucherMaster->date ? $voucherMaster->date->format('Y-m-d') : now()->toDateString());
+        $entryDate = $legacyPayment ? $legacyPayment->entry_date : ($voucherMaster->created_at ? $voucherMaster->created_at->format('Y-m-d') : now()->toDateString());
+        $remarks = $legacyPayment && !empty($legacyPayment->remarks) ? $legacyPayment->remarks : ($voucherMaster->remarks ?? '');
+
+        // Source Account
+        $sourceAccountHeadId = null;
+        $sourceAccountId = null;
+        if ($legacyPayment && $legacyPayment->row_account_id) {
+            $sourceAccountId = $legacyPayment->row_account_id;
+            $sourceAccountHeadId = $legacyPayment->row_account_head;
+        } elseif ($voucherMaster) {
+            $creditDetail = $voucherMaster->details()->where('credit', '>', 0)->first();
+            if ($creditDetail) {
+                $sourceAccountId = $creditDetail->account_id;
+                $acc = Account::find($sourceAccountId);
+                $sourceAccountHeadId = $acc ? $acc->head_id : null;
+            }
+        }
+
+        $sourceAccount = $sourceAccountId ? Account::find($sourceAccountId) : null;
+        if (!$sourceAccountHeadId && $sourceAccount) {
+            $sourceAccountHeadId = $sourceAccount->head_id;
+        }
+
+        $sourceAccounts = $sourceAccountHeadId ? Account::where('head_id', $sourceAccountHeadId)->where('status', 1)->get() : collect();
+
+        // Destination Rows
+        $destRows = [];
+        if ($legacyPayment && $legacyPayment->type && $legacyPayment->party_id) {
+            $types = json_decode($legacyPayment->type, true);
+            if (!is_array($types)) $types = [$legacyPayment->type];
+
+            $parties = json_decode($legacyPayment->party_id, true);
+            if (!is_array($parties)) $parties = [$legacyPayment->party_id];
+
+            $amounts = json_decode($legacyPayment->amount, true);
+            if (!is_array($amounts)) $amounts = [$legacyPayment->amount];
+
+            foreach ($parties as $i => $partyId) {
+                $t = $types[$i] ?? 'vendor';
+                $a = (float)($amounts[$i] ?? 0);
+                $partyName = '';
+                if ($t === 'vendor') {
+                    $v = \App\Models\Vendor::find($partyId);
+                    $partyName = $v ? $v->name : "Vendor #$partyId";
+                } elseif ($t === 'customer' || $t === 'walkin') {
+                    $c = \App\Models\Customer::find($partyId);
+                    $partyName = $c ? $c->customer_name : "Customer #$partyId";
+                } else {
+                    $acc = Account::find($partyId);
+                    $partyName = $acc ? $acc->title : "Account #$partyId";
+                }
+                $destRows[] = [
+                    'type' => $t,
+                    'party_id' => $partyId,
+                    'party_name' => $partyName,
+                    'amount' => $a,
+                ];
+            }
+        } elseif ($voucherMaster) {
+            $debitDetails = $voucherMaster->details()->where('debit', '>', 0)->get();
+            foreach ($debitDetails as $d) {
+                $t = 'vendor';
+                $pId = $voucherMaster->party_id;
+                $partyName = '';
+                if ($voucherMaster->party_type === \App\Models\Vendor::class) {
+                    $t = 'vendor';
+                    $v = \App\Models\Vendor::find($pId);
+                    $partyName = $v ? $v->name : "Vendor #$pId";
+                } elseif ($voucherMaster->party_type === \App\Models\Customer::class) {
+                    $t = 'customer';
+                    $c = \App\Models\Customer::find($pId);
+                    $partyName = $c ? $c->customer_name : "Customer #$pId";
+                } else {
+                    $acc = Account::find($d->account_id);
+                    $t = $acc ? $acc->head_id : 'vendor';
+                    $pId = $d->account_id;
+                    $partyName = $acc ? $acc->title : "Account #$pId";
+                }
+                $destRows[] = [
+                    'type' => $t,
+                    'party_id' => $pId,
+                    'party_name' => $partyName,
+                    'amount' => (float)$d->debit,
+                ];
+            }
+        }
+
+        if (empty($destRows)) {
+            $destRows[] = [
+                'type' => 'vendor',
+                'party_id' => '',
+                'party_name' => '',
+                'amount' => 0,
+            ];
+        }
+
+        $totalAmount = array_sum(array_column($destRows, 'amount'));
+
+        return view('admin_panel.vochers.payment_vochers.edit_payment_voucher', compact(
+            'voucherId',
+            'voucherNo',
+            'receiptDate',
+            'entryDate',
+            'remarks',
+            'narrations',
+            'AccountHeads',
+            'sourceAccountHeadId',
+            'sourceAccountId',
+            'sourceAccount',
+            'sourceAccounts',
+            'destRows',
+            'totalAmount'
+        ));
+    }
+
+    public function updatePaymentVoucher(Request $request, $id)
+    {
+        DB::beginTransaction();
+        try {
+            $voucherMaster = \App\Models\VoucherMaster::where('id', $id)
+                ->where('voucher_type', \App\Models\VoucherMaster::TYPE_PAYMENT)
+                ->first();
+
+            $legacyPayment = null;
+            if ($voucherMaster) {
+                $legacyPayment = PaymentVoucher::where('pvid', $voucherMaster->voucher_no)
+                    ->orWhere('remarks', 'like', "%{$voucherMaster->voucher_no}%")
+                    ->first();
+                if (!$legacyPayment && preg_match('/Ref:\s*([^)]+)/', $voucherMaster->remarks ?? '', $m)) {
+                    $legacyPayment = PaymentVoucher::where('pvid', trim($m[1]))->first();
+                }
+                if (!$legacyPayment && $voucherMaster->remarks) {
+                    $legacyPayment = PaymentVoucher::where('remarks', $voucherMaster->remarks)
+                        ->where('total_amount', $voucherMaster->total_amount)
+                        ->first();
+                }
+            } else {
+                $legacyPayment = PaymentVoucher::find($id);
+                if ($legacyPayment) {
+                    $voucherMaster = \App\Models\VoucherMaster::where('voucher_type', \App\Models\VoucherMaster::TYPE_PAYMENT)
+                        ->where(function($q) use ($legacyPayment) {
+                            $q->where('voucher_no', $legacyPayment->pvid)
+                              ->orWhere('remarks', 'like', "%{$legacyPayment->pvid}%");
+                        })
+                        ->first();
+                }
+            }
+
+            if (!$voucherMaster && !$legacyPayment) {
+                return back()->with('error', 'Payment Voucher not found.');
+            }
+
+            $journalService = app(\App\Services\JournalEntryService::class);
+            $balanceService = app(\App\Services\BalanceService::class);
+
+            // 1. REVERSE PREVIOUS JOURNAL ENTRIES AND RESTORE ACCOUNT BALANCES
+            if ($voucherMaster) {
+                $journalService->reverseEntriesForSource($voucherMaster);
+                $voucherMaster->details()->delete();
+            }
+            if ($legacyPayment) {
+                $journalService->reverseEntriesForSource($legacyPayment);
+            }
+
+            // 2. NARRATIONS HANDLING
+            $narrationIds = [];
+            if ($request->narration_id) {
+                foreach ($request->narration_id as $index => $narrId) {
+                    $manualText = $request->narration_text[$index] ?? null;
+                    if (empty($narrId) && !empty($manualText)) {
+                        $new = \App\Models\Narration::create([
+                            'expense_head' => 'Payment voucher',
+                            'narration' => $manualText,
+                        ]);
+                        $narrationIds[] = (string) $new->id;
+                    } else {
+                        $narrationIds[] = (string) $narrId;
+                    }
+                }
+            }
+
+            $totalAmount = (float) $request->total_amount;
+
+            // 3. UPDATE OR CREATE LEGACY PAYMENT VOUCHER
+            $legacyData = [
+                'receipt_date' => $request->receipt_date,
+                'entry_date' => $request->entry_date,
+                'row_account_head' => $request->header_account_head,
+                'row_account_id' => $request->header_account_id,
+                'remarks' => $request->remarks,
+                'type' => json_encode($request->vendor_type),
+                'party_id' => json_encode($request->vendor_id),
+                'narration_id' => json_encode($narrationIds),
+                'reference_no' => json_encode($request->reference_no),
+                'discount_value' => json_encode($request->discount_value),
+                'rate' => json_encode($request->rate),
+                'amount' => json_encode($request->amount),
+                'total_amount' => $totalAmount,
+            ];
+
+            if ($legacyPayment) {
+                $legacyPayment->update($legacyData);
+            } else {
+                $legacyData['pvid'] = $voucherMaster ? $voucherMaster->voucher_no : PaymentVoucher::generateInvoiceNo();
+                $legacyPayment = PaymentVoucher::create($legacyData);
+            }
+
+            // 4. PREPARE V2 PARTY AND LINES
+            $firstRow = null;
+            if ($request->vendor_id && count($request->vendor_id) > 0) {
+                $firstRow = [
+                    'type' => $request->vendor_type[0] ?? null,
+                    'id'   => $request->vendor_id[0] ?? null,
+                ];
+            }
+
+            $partyType = null;
+            if ($firstRow) {
+                $fType = strtolower($firstRow['type']);
+                if ($fType == 'customer' || $fType == 'walkin') {
+                    $partyType = \App\Models\Customer::class;
+                } elseif ($fType == 'vendor') {
+                    $partyType = \App\Models\Vendor::class;
+                } else {
+                    $partyType = \App\Models\Account::class;
+                }
+            }
+
+            // If VoucherMaster didn't exist, create it so both stay in sync
+            if (!$voucherMaster) {
+                $voucherMaster = \App\Models\VoucherMaster::create([
+                    'voucher_type' => \App\Models\VoucherMaster::TYPE_PAYMENT,
+                    'voucher_no' => $legacyPayment->pvid,
+                    'date' => $request->receipt_date,
+                    'status' => 'posted',
+                    'party_type' => $partyType,
+                    'party_id' => $firstRow ? $firstRow['id'] : null,
+                    'remarks' => $request->remarks,
+                    'total_amount' => $totalAmount,
+                    'net_amount' => $totalAmount,
+                    'created_by' => auth()->id(),
+                    'posted_at' => now(),
+                    'fiscal_year' => '2025-2026',
+                ]);
+            } else {
+                $voucherMaster->update([
+                    'date' => $request->receipt_date,
+                    'status' => 'posted',
+                    'party_type' => $partyType,
+                    'party_id' => $firstRow ? $firstRow['id'] : null,
+                    'remarks' => $request->remarks,
+                    'total_amount' => $totalAmount,
+                    'net_amount' => $totalAmount,
+                ]);
+            }
+
+            // 5. BUILD V2 LINES
+            $v2Lines = [];
+            // DEBIT SIDE (Destinations: Parties / Control Accounts)
+            if ($request->vendor_id && $request->amount) {
+                foreach ($request->vendor_id as $idx => $partyId) {
+                    $type = $request->vendor_type[$idx] ?? null;
+                    $amt = (float) ($request->amount[$idx] ?? 0);
+                    if ($amt <= 0) continue;
+
+                    $controlAccountId = null;
+                    if ($type == 'vendor') {
+                        $controlAccountId = $balanceService->getAccountsPayableId();
+                    } elseif ($type == 'customer' || $type == 'walkin') {
+                        $controlAccountId = $balanceService->getAccountsReceivableId();
+                    } else {
+                        $controlAccountId = $partyId;
+                    }
+
+                    if ($controlAccountId) {
+                        $v2Lines[] = [
+                            'account_id' => $controlAccountId,
+                            'debit' => $amt,
+                            'credit' => 0,
+                            'narration' => $request->narration_text[$idx] ?? ("Payment to " . $type),
+                        ];
+                    }
+                }
+            }
+
+            // CREDIT SIDE (Source: Cash / Bank)
+            if ($totalAmount > 0 && $request->header_account_id) {
+                $v2Lines[] = [
+                    'account_id' => $request->header_account_id,
+                    'debit' => 0,
+                    'credit' => $totalAmount,
+                    'narration' => $request->remarks ?: "Payment from Cash/Bank",
+                ];
+            }
+
+            // Insert details into VoucherDetail
+            foreach ($v2Lines as $line) {
+                \App\Models\VoucherDetail::create([
+                    'voucher_master_id' => $voucherMaster->id,
+                    'account_id' => $line['account_id'],
+                    'debit' => $line['debit'],
+                    'credit' => $line['credit'],
+                    'narration' => $line['narration'] ?? null,
+                ]);
+            }
+
+            // 6. POST TO JOURNAL VIA JOURNAL ENTRY SERVICE
+            $voucherMaster->load('details');
+            foreach ($voucherMaster->details as $detail) {
+                $includeParty = true;
+                if ($detail->credit > 0) {
+                    $includeParty = false;
+                }
+                $journalService->recordEntry(
+                    $voucherMaster,
+                    $detail->account_id,
+                    $detail->debit,
+                    $detail->credit,
+                    $detail->narration ?? $voucherMaster->remarks,
+                    $voucherMaster->date->format('Y-m-d'),
+                    $includeParty ? $voucherMaster->party : null
+                );
+            }
+
+            // 7. LEGACY TABLE DESTINATIONS (Vendor / Customer Ledgers)
+            if ($request->vendor_id && $request->amount) {
+                foreach ($request->vendor_id as $index => $partyId) {
+                    $type = $request->vendor_type[$index] ?? null;
+                    $rowAmount = isset($request->amount[$index]) ? (float) $request->amount[$index] : 0;
+                    if ($rowAmount <= 0) continue;
+
+                    if ($type === 'vendor') {
+                        $ledger = VendorLedger::where('vendor_id', $partyId)->latest()->first();
+                        $bal = $ledger ? $ledger->closing_balance : 0;
+                        VendorLedger::create([
+                            'vendor_id'         => $partyId,
+                            'admin_or_user_id'  => auth()->id(),
+                            'opening_balance'   => 0,
+                            'previous_balance'  => $bal,
+                            'closing_balance'   => $bal - $rowAmount,
+                        ]);
+                    } elseif ($type === 'customer' || $type === 'walkin') {
+                        $ledger = CustomerLedger::where('customer_id', $partyId)->latest()->first();
+                        $bal = $ledger ? $ledger->closing_balance : 0;
+                        CustomerLedger::create([
+                            'customer_id'      => $partyId,
+                            'admin_or_user_id' => auth()->id(),
+                            'previous_balance' => $bal,
+                            'opening_balance'  => 0,
+                            'closing_balance'  => $bal + $rowAmount,
+                        ]);
+                    }
+                }
+            }
+
+            DB::commit();
+
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Payment Voucher updated successfully!',
+                    'voucher_id' => $voucherMaster->id,
+                    'print_url' => route('Paymentprint', $voucherMaster->id),
+                    'all_vouchers_url' => route('all_Payment_vochers'),
+                ]);
+            }
+
+            return redirect()->route('all_Payment_vochers')->with('success', 'Payment Voucher updated successfully!');
+        } catch (\Exception $e) {
+            DB::rollBack();
+            \Log::error('Payment Voucher Update Error: ' . $e->getMessage());
+
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                ], 422);
+            }
+
+            return back()->with('error', 'Failed to update Payment Voucher: ' . $e->getMessage());
+        }
+    }
+
     public function Paymentprint($id)
     {
         // 1. Try V2 VoucherMaster First

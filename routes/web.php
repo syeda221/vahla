@@ -456,6 +456,9 @@ Route::middleware('auth')->group(function () {
     Route::get('/all_Payment_vochers', [VoucherController::class, 'all_Payment_vochers'])->name('all_Payment_vochers');
     Route::get('/Payment_vochers', [VoucherController::class, 'Payment_vochers'])->name('Payment_vochers');
     Route::post('/store_Pay_vochers', [VoucherController::class, 'store_Pay_vochers'])->name('store_Pay_vochers');
+    Route::get('/Payment_vochers/{id}/edit', [VoucherController::class, 'editPaymentVoucher'])->name('payment_vouchers.edit');
+    Route::put('/Payment_vochers/{id}', [VoucherController::class, 'updatePaymentVoucher'])->name('payment_vouchers.update');
+    Route::post('/Payment_vochers/{id}/update', [VoucherController::class, 'updatePaymentVoucher'])->name('payment_vouchers.update.post');
     Route::delete('/Payment_vochers/{id}', [VoucherController::class, 'destroyPaymentVoucher'])->name('payment_vouchers.destroy');
     Route::get('/Paymentprint/{id}', [VoucherController::class, 'Paymentprint'])->name('Paymentprint');
 

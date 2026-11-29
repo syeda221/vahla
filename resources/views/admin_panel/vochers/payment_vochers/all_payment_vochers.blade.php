@@ -114,6 +114,31 @@
             top: 11px;
             color: #94a3b8;
         }
+
+        /* High-contrast Highlighted Edit Button */
+        .btn-voucher-edit {
+            background-color: #fef3c7 !important;
+            color: #b45309 !important;
+            border: 1.5px solid #d97706 !important;
+            font-weight: 600 !important;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s ease-in-out;
+        }
+        .btn-voucher-edit i {
+            color: #b45309 !important;
+            font-weight: bold;
+        }
+        .btn-voucher-edit:hover, .btn-voucher-edit:focus {
+            background-color: #d97706 !important;
+            color: #ffffff !important;
+            border-color: #b45309 !important;
+            box-shadow: 0 2px 6px rgba(217, 119, 6, 0.35) !important;
+        }
+        .btn-voucher-edit:hover i, .btn-voucher-edit:focus i {
+            color: #ffffff !important;
+        }
     </style>
 
     <div class="main-content">
@@ -211,6 +236,12 @@
                                                 class="btn btn-sm btn-outline-primary" title="Print">
                                                 <i class="bi bi-printer mr-1"></i> Print
                                             </a>
+                                            @if(auth()->user()->can('payment.voucher.edit') || auth()->user()->can('all.vouchers.edit') || auth()->user()->hasRole(['Super Admin', 'superAdmin', 'Admin', 'admin']))
+                                            <a href="{{ route('payment_vouchers.edit', $item->id) }}"
+                                                class="btn btn-sm btn-voucher-edit" title="Edit">
+                                                <i class="bi bi-pencil-square mr-1"></i> Edit
+                                            </a>
+                                            @endif
                                             @can('payment.voucher.delete')
                                                 <form action="{{ route('payment_vouchers.destroy', $item->id) }}" method="POST" class="d-inline delete-form">
                                                     @csrf
@@ -285,6 +316,12 @@
                                                             class="btn btn-sm btn-outline-primary" title="Print">
                                                             <i class="bi bi-printer"></i>
                                                         </a>
+                                                        @if(auth()->user()->can('payment.voucher.edit') || auth()->user()->can('all.vouchers.edit') || auth()->user()->hasRole(['Super Admin', 'superAdmin', 'Admin', 'admin']))
+                                                        <a href="{{ route('payment_vouchers.edit', $item->id) }}"
+                                                            class="btn btn-sm btn-voucher-edit" title="Edit">
+                                                            <i class="bi bi-pencil-square"></i>
+                                                        </a>
+                                                        @endif
                                                         @can('payment.voucher.delete')
                                                         <form action="{{ route('payment_vouchers.destroy', $item->id) }}" method="POST" class="d-inline delete-form">
                                                             @csrf
