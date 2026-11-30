@@ -657,30 +657,28 @@ class DirectDCController extends Controller
 
         $customer = $firstDc->customer ?: (optional($firstDc->sale)->customer_relation ?: Customer::find($customerId));
         
-        // Merge items based on product_id + warehouse_id + color
+        // Keep each DC item as its own row (matching how it was created in Delivery Challan)
         $mergedItems = [];
         foreach ($dcs as $dc) {
             foreach ($dc->items as $item) {
                 $itemData = $this->getItemDisplayData($item);
-                $key = $item->product_id . '_' . $item->warehouse_id . '_' . ($item->color ?? 'base');
-                if (!isset($mergedItems[$key])) {
-                    $mergedItems[$key] = [
-                        'product' => $item->product,
-                        'product_id' => $item->product_id,
-                        'warehouse_id' => $item->warehouse_id,
-                        'color' => $item->color,
-                        'price' => $itemData['rate'],
-                        'unit' => $itemData['unit'],
-                        'display_qty' => 0,
-                        'delivered_qty' => 0,
-                        'amount' => 0,
-                        'disp_factor' => $itemData['disp_factor'],
-                        'size_mode' => $itemData['size_mode'],
-                    ];
-                }
-                $mergedItems[$key]['display_qty'] += $itemData['display_qty'];
-                $mergedItems[$key]['delivered_qty'] += $itemData['display_qty'];
-                $mergedItems[$key]['amount'] += $itemData['amount'];
+                $mergedItems[] = [
+                    'dc_item_id' => $item->id,
+                    'dc_id' => $dc->id,
+                    'dc_number' => $dc->dc_number,
+                    'product' => $item->product,
+                    'product_id' => $item->product_id,
+                    'warehouse_id' => $item->warehouse_id,
+                    'color' => $item->color,
+                    'description' => $item->description,
+                    'price' => $itemData['rate'],
+                    'unit' => $itemData['unit'],
+                    'display_qty' => $itemData['display_qty'],
+                    'delivered_qty' => $itemData['display_qty'],
+                    'amount' => $itemData['amount'],
+                    'disp_factor' => $itemData['disp_factor'],
+                    'size_mode' => $itemData['size_mode'],
+                ];
             }
         }
 
@@ -862,6 +860,8 @@ class DirectDCController extends Controller
                         'product_id' => $mi['product_id'],
                         'warehouse_id' => $mi['warehouse_id'] ?? 1,
                         'color' => $mi['color'] ?? null,
+                        'description' => $mi['description'] ?? null,
+                        'product_name' => optional($product)->item_name ?? 'Product #' . $mi['product_id'],
                         'qty' => $storedQty,
                         'total_pieces' => $storedQty,
                         'price' => $rate,
@@ -876,28 +876,24 @@ class DirectDCController extends Controller
                 }
             } else {
                 // Fallback if JS/form failed
-                $mergedItems = [];
+                $itemsList = [];
                 foreach ($dcs as $dc) {
                     foreach ($dc->items as $item) {
                         $itemData = $this->getItemDisplayData($item);
-                        $key = $item->product_id . '_' . $item->warehouse_id . '_' . ($item->color ?? 'base');
-                        
-                        if (!isset($mergedItems[$key])) {
-                            $mergedItems[$key] = [
-                                'product_id' => $item->product_id,
-                                'warehouse_id' => $item->warehouse_id,
-                                'display_qty' => 0,
-                                'price' => $itemData['rate'],
-                                'color' => $item->color,
-                                'disp_factor' => $itemData['disp_factor'],
-                                'size_mode' => $itemData['size_mode'],
-                            ];
-                        }
-                        $mergedItems[$key]['display_qty'] += $itemData['display_qty'];
+                        $itemsList[] = [
+                            'product_id' => $item->product_id,
+                            'warehouse_id' => $item->warehouse_id,
+                            'display_qty' => $itemData['display_qty'],
+                            'price' => $itemData['rate'],
+                            'color' => $item->color,
+                            'description' => $item->description,
+                            'disp_factor' => $itemData['disp_factor'],
+                            'size_mode' => $itemData['size_mode'],
+                        ];
                     }
                 }
                 
-                foreach ($mergedItems as $mi) {
+                foreach ($itemsList as $mi) {
                     $displayQty = $mi['display_qty'];
                     $rate = $mi['price'];
                     $lineTotal = round($displayQty * $rate, 2);
@@ -916,6 +912,8 @@ class DirectDCController extends Controller
                         'product_id' => $mi['product_id'],
                         'warehouse_id' => $mi['warehouse_id'],
                         'color' => $mi['color'],
+                        'description' => $mi['description'] ?? null,
+                        'product_name' => optional($product)->item_name ?? 'Product #' . $mi['product_id'],
                         'qty' => $storedQty,
                         'total_pieces' => $storedQty,
                         'price' => $rate,

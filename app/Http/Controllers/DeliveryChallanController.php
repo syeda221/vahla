@@ -621,7 +621,7 @@ class DeliveryChallanController extends Controller
                 ->whereIn('ref_type', ['DELIVERY_CHALLAN', 'direct_dc', 'dc', 'DIRECT_DELIVERY_CHALLAN'])
                 ->delete();
 
-            // 4. Cascade delete linked Sales Order & Quotation (if single DC or all DCs deleted and not invoiced)
+            // 4. Update linked Sales Order delivery status
             $parentSaleId = $dc->sale_id;
             
             // Delete DC items & DC record
@@ -629,33 +629,16 @@ class DeliveryChallanController extends Controller
             $dc->delete();
 
             if ($parentSaleId) {
-                $otherDcsCount = DeliveryChallan::where('sale_id', $parentSaleId)->count();
                 $parentSale = Sale::with('items')->find($parentSaleId);
-
                 if ($parentSale) {
-                    if ($otherDcsCount === 0) {
-                        // Delete parent Sales Order and linked Quotation
-                        $parentQuoId = $parentSale->parent_quotation_id;
-                        $parentSale->items()->delete();
-                        $parentSale->delete();
-
-                        if ($parentQuoId) {
-                            $parentQuo = Sale::with('items')->find($parentQuoId);
-                            if ($parentQuo) {
-                                $parentQuo->items()->delete();
-                                $parentQuo->delete();
-                            }
-                        }
-                    } else {
-                        // Recalculate remaining delivery status for remaining DCs
-                        $parentSale->recalculateDeliveryStatus();
-                    }
+                    // Recalculate remaining delivery status (sets to pending if all DCs deleted, or partial)
+                    $parentSale->recalculateDeliveryStatus();
                 }
             }
 
             DB::commit();
 
-            $msg = "Delivery Challan #{$dc->dc_number} and linked order/quotation deleted, and warehouse stock restored successfully.";
+            $msg = "Delivery Challan #{$dc->dc_number} deleted and warehouse stock restored successfully.";
             if (request()->ajax() || request()->wantsJson()) {
                 return response()->json(['success' => true, 'message' => $msg]);
             }
