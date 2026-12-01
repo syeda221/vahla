@@ -6,6 +6,7 @@ use App\Models\Product;
 use App\Models\Category;
 use App\Models\Warehouse;
 use App\Models\Unit;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -1908,13 +1909,102 @@ class ReportingController extends Controller
 
     public function customer_ledger_report()
     {
-        $customers = DB::table('customers')->select('id', 'customer_name', 'zone', 'linked_vendor_id')->get();
+        $customers = DB::table('customers')->select('id', 'customer_name', 'zone', 'linked_vendor_id')->orderBy('customer_name')->get();
         $zones = \App\Models\Zone::orderBy('zone')->get();
 
         return view('admin_panel.reporting.customer_ledger_report', compact('customers', 'zones'));
     }
 
+    public function customer_detailed_ledger_report(Request $request)
+    {
+        $customers = DB::table('customers')->select('id', 'customer_name', 'zone', 'mobile', 'address', 'linked_vendor_id')->orderBy('customer_name')->get();
+        $zones = \App\Models\Zone::orderBy('zone')->get();
+
+        $selectedCustomerId = $request->get('customer_id', 'all');
+        $selectedZoneId = $request->get('zone_id', '');
+        $startDate = $request->get('start_date', '2000-01-01');
+        $endDate = $request->get('end_date', date('Y-m-d'));
+
+        return view('admin_panel.reporting.customer_detailed_ledger_report', compact(
+            'customers',
+            'zones',
+            'selectedCustomerId',
+            'selectedZoneId',
+            'startDate',
+            'endDate'
+        ));
+    }
+
     public function fetch_customer_ledger(Request $request)
+    {
+        $payload = $this->buildCustomerLedgerPayload($request, false);
+        if (!empty($payload['error'])) {
+            return response()->json(['error' => $payload['error']], 400);
+        }
+
+        return response()->json([
+            'customer' => $payload['customer'],
+            'opening_balance' => $payload['opening_balance'],
+            'closing_balance' => $payload['closing_balance'],
+            'transactions' => $payload['transactions'],
+            'report_period' => $payload['report_period'],
+        ]);
+    }
+
+    public function fetch_customer_detailed_ledger(Request $request)
+    {
+        $payload = $this->buildCustomerLedgerPayload($request, true);
+        if (!empty($payload['error'])) {
+            return response()->json(['error' => $payload['error']], 400);
+        }
+
+        return response()->json($payload);
+    }
+
+    public function download_customer_ledger_pdf(Request $request)
+    {
+        $payload = $this->buildCustomerLedgerPayload($request, false);
+        if (!empty($payload['error'])) {
+            abort(404, $payload['error']);
+        }
+
+        $filename = $this->buildCustomerLedgerPdfFilename($request->customer_id, $payload['customer']);
+        $pdf = Pdf::loadView('admin_panel.reporting.customer_ledger_pdf', $payload)->setPaper('a4', 'portrait');
+
+        return $pdf->download($filename);
+    }
+
+    public function download_customer_detailed_ledger_pdf(Request $request)
+    {
+        $payload = $this->buildCustomerLedgerPayload($request, true);
+        if (!empty($payload['error'])) {
+            abort(404, $payload['error']);
+        }
+
+        $filename = $this->buildCustomerLedgerPdfFilename($request->customer_id, $payload['customer']);
+        $pdf = Pdf::loadView('admin_panel.reporting.customer_detailed_ledger_pdf', $payload)->setPaper('a4', 'portrait');
+
+        return $pdf->download($filename);
+    }
+
+    /**
+     * Build the download filename: 'Customer Ledger - [Customer Name].pdf' when filtered, else 'All Customers.pdf'.
+     */
+    private function buildCustomerLedgerPdfFilename($customerId, $customer): string
+    {
+        if ($customerId && $customerId !== 'all' && $customer) {
+            $rawName = trim((string) ($customer->customer_name ?? 'Customer'));
+            $safeName = trim((string) preg_replace('/\s+/', ' ', preg_replace('/[\\\\\/:*?"<>|\r\n]+/', '-', $rawName)));
+            return 'Customer Ledger - ' . ($safeName !== '' ? $safeName : 'Customer') . '.pdf';
+        }
+
+        return 'All Customers.pdf';
+    }
+
+    /**
+     * Build customer ledger dataset shared by summary/detailed JSON endpoints and PDF downloads.
+     */
+    private function buildCustomerLedgerPayload(Request $request, bool $includeItemDetails = false): array
     {
         $customerId = $request->customer_id;
         $zoneId = $request->zone_id;
@@ -1922,30 +2012,27 @@ class ReportingController extends Controller
         $end = $request->end_date ?: date('Y-m-d');
 
         $balanceService = app(\App\Services\BalanceService::class);
+        $zoneName = $zoneId ? (\App\Models\Zone::where('id', $zoneId)->value('zone') ?? '') : '';
 
         // If "all" or empty, fetch for ALL customers
         if (!$customerId || $customerId === 'all') {
-            // Get all customers who have journal entries
             $customerIds = \App\Models\JournalEntry::where('party_type', \App\Models\Customer::class)
                 ->distinct()
                 ->pluck('party_id')
                 ->toArray();
 
-            // Also include customers with opening balance
             $obCustomerIds = \App\Models\Customer::where('opening_balance', '>', 0)
                 ->pluck('id')
                 ->toArray();
 
             $allIds = array_unique(array_merge($customerIds, $obCustomerIds));
 
-            // Apply zone filter if provided
             if ($zoneId) {
-                // Filter allIds to only those customers who belong to the selected zone
                 $validZoneIds = \App\Models\Customer::where('zone', $zoneId)->pluck('id')->toArray();
                 $allIds = array_intersect($allIds, $validZoneIds);
             }
 
-            $allTransactions = [];
+            $rawEntries = [];
             $totalOpening = 0;
             $totalClosing = 0;
 
@@ -1955,156 +2042,447 @@ class ReportingController extends Controller
                 $totalOpening += $ledgerData['opening_balance'];
 
                 foreach ($ledgerData['transactions'] as $row) {
-                    $desc = $row['description'] ?? '';
-
-                    // Try to find payment account name for receipt entries
-                    $accountName = '';
-                    if ($row['credit'] > 0 && $row['source_type']) {
-                        $accountName = $this->getPaymentAccountName($row['source_type'], $row['source_id']);
-                    }
-                    if ($accountName) {
-                        $desc .= ' [A/C: ' . $accountName . ']';
-                    }
-
-                    $ref = '-';
-                    if (preg_match('/(INV-[\w-]+|SO-[\w-]+|PINV-[\w-]+|PUR-[\w-]+|PO-[\w-]+|TAX-[\w-]+|PRET-[\w-]+|RVID-[\w-]+|PVID-[\w-]+|RV-[\w-]+|PV-[\w-]+|JV-[\w-]+)/i', $desc, $matches)) {
-                        $ref = strtoupper(rtrim($matches[1], '],.)'));
-                    } elseif (preg_match('/(?:Invoice|Receipt|Bill|Payment|Ref)[\s:#]+([A-Za-z0-9\-_]+)/i', $desc, $matches)) {
-                        $ref = strtoupper(rtrim($matches[1], '],.)'));
-                    } elseif (preg_match('/Invoice\s+#(\S+)/i', $desc, $matches)) {
-                        $ref = rtrim($matches[1], '],.)');
-                    } elseif (preg_match('/Receipt\s+#(\S+)/i', $desc, $matches)) {
-                        $ref = rtrim($matches[1], '],.)');
-                    }
-
-                    if ($ref === '-' && !empty($row['source_type']) && !empty($row['source_id'])) {
-                        if (in_array($row['source_type'], ['VoucherMaster', \App\Models\VoucherMaster::class, 'App\Models\VoucherMaster'])) {
-                            $vm = \App\Models\VoucherMaster::find($row['source_id']);
-                            if ($vm && $vm->voucher_no) {
-                                $ref = $vm->voucher_no;
-                            }
-                        } elseif (in_array($row['source_type'], ['ReceiptsVoucher', \App\Models\ReceiptsVoucher::class])) {
-                            $rv = \App\Models\ReceiptsVoucher::find($row['source_id']);
-                            if ($rv && $rv->rvid) {
-                                $ref = $rv->rvid;
-                            }
-                        }
-                    }
-
-                    $entryDate = $row['date'];
-                    if ($entryDate instanceof \Carbon\Carbon) {
-                        $formattedDate = $entryDate->format('d-M-Y');
-                        $sortDate = $entryDate->format('Y-m-d');
-                    } else {
-                        $formattedDate = \Carbon\Carbon::parse($entryDate)->format('d-M-Y');
-                        $sortDate = \Carbon\Carbon::parse($entryDate)->format('Y-m-d');
-                    }
-
-                    $allTransactions[] = [
-                        'sort_date' => $sortDate,
-                        'date' => $formattedDate,
-                        'invoice' => $ref,
-                        'description' => $desc,
-                        'customer_name' => $customerName,
-                        'debit' => $row['debit'] ?? 0,
-                        'credit' => $row['credit'] ?? 0,
-                        'balance' => $row['balance'] ?? 0,
-                    ];
+                    $row['_customer_name'] = $customerName;
+                    $rawEntries[] = $row;
                 }
 
                 $totalClosing += $ledgerData['closing_balance'] ?? $ledgerData['opening_balance'];
             }
 
-            // Sort by date
+            [$voucherMap, $receiptMap] = $this->preloadCustomerSourceRecords($rawEntries);
+
+            $allTransactions = [];
+            foreach ($rawEntries as $row) {
+                $allTransactions[] = $this->formatCustomerLedgerRow(
+                    $row,
+                    $row['_customer_name'],
+                    $voucherMap,
+                    $receiptMap,
+                    $includeItemDetails
+                );
+            }
+
             usort($allTransactions, function ($a, $b) {
                 return strcmp($a['sort_date'], $b['sort_date']);
             });
 
-            // Recalculate running balance across all
             $running = $totalOpening;
+            $totalDebit = 0;
+            $totalCredit = 0;
             foreach ($allTransactions as &$t) {
-                $running += ($t['debit'] - $t['credit']);
+                $totalDebit += (float) ($t['debit'] ?? 0);
+                $totalCredit += (float) ($t['credit'] ?? 0);
+                $running += ((float) ($t['debit'] ?? 0) - (float) ($t['credit'] ?? 0));
                 $t['balance'] = $running;
             }
+            unset($t);
 
-            return response()->json([
-                'customer' => (object)['customer_name' => 'All Customers'],
+            if ($includeItemDetails) {
+                $allTransactions = $this->enrichCustomerTransactionsWithDetails($allTransactions, $voucherMap);
+            } else {
+                $allTransactions = array_map(function ($t) {
+                    unset($t['source_type'], $t['source_id']);
+                    return $t;
+                }, $allTransactions);
+            }
+
+            return [
+                'is_all_customers' => true,
+                'customer' => (object) ['customer_name' => 'All Customers', 'mobile' => null, 'address' => null, 'zone' => $zoneName],
+                'zone_name' => $zoneName,
+                'start_date' => $start,
+                'end_date' => $end,
                 'opening_balance' => $totalOpening,
                 'closing_balance' => $totalClosing,
+                'total_debit' => $totalDebit,
+                'total_credit' => $totalCredit,
                 'transactions' => $allTransactions,
                 'report_period' => "$start to $end",
-            ]);
+            ];
         }
 
         // Single customer
         $customer = DB::table('customers')->where('id', $customerId)->first();
         if (!$customer) {
-            return response()->json(['error' => 'Customer not found'], 400);
+            return ['error' => 'Customer not found'];
         }
 
-        $ledgerData = $balanceService->getCustomerLedger($customerId, $start, $end);
+        $custZoneName = $customer->zone ? (\App\Models\Zone::where('id', $customer->zone)->value('zone') ?? $customer->zone) : '';
+        $ledgerData = $balanceService->getCustomerLedger((int) $customerId, $start, $end);
+        $rawEntries = collect($ledgerData['transactions'])->all();
+        [$voucherMap, $receiptMap] = $this->preloadCustomerSourceRecords($rawEntries);
 
-        $transactions = collect($ledgerData['transactions'])->map(function ($row) {
-            $desc = $row['description'] ?? '';
+        $totalDebit = 0;
+        $totalCredit = 0;
+        $transactions = [];
+        foreach ($rawEntries as $row) {
+            $formatted = $this->formatCustomerLedgerRow($row, null, $voucherMap, $receiptMap, $includeItemDetails);
+            $totalDebit += (float) ($formatted['debit'] ?? 0);
+            $totalCredit += (float) ($formatted['credit'] ?? 0);
+            $transactions[] = $formatted;
+        }
 
-            // Try to find payment account name for receipt entries
-            $accountName = '';
-            if ($row['credit'] > 0 && ($row['source_type'] ?? null)) {
-                $accountName = $this->getPaymentAccountName($row['source_type'], $row['source_id']);
-            }
-            if ($accountName) {
-                $desc .= ' [A/C: ' . $accountName . ']';
-            }
+        if ($includeItemDetails) {
+            $transactions = $this->enrichCustomerTransactionsWithDetails($transactions, $voucherMap);
+        } else {
+            $transactions = array_map(function ($t) {
+                unset($t['sort_date'], $t['source_type'], $t['source_id']);
+                return $t;
+            }, $transactions);
+        }
 
-            $ref = '-';
-            if (preg_match('/(INV-[\w-]+|SO-[\w-]+|PINV-[\w-]+|PUR-[\w-]+|PO-[\w-]+|TAX-[\w-]+|PRET-[\w-]+|RVID-[\w-]+|PVID-[\w-]+|RV-[\w-]+|PV-[\w-]+|JV-[\w-]+)/i', $desc, $matches)) {
-                $ref = strtoupper(rtrim($matches[1], '],.)'));
-            } elseif (preg_match('/(?:Invoice|Receipt|Bill|Payment|Ref)[\s:#]+([A-Za-z0-9\-_]+)/i', $desc, $matches)) {
-                $ref = strtoupper(rtrim($matches[1], '],.)'));
-            } elseif (preg_match('/Invoice\s+#(\S+)/i', $desc, $matches)) {
-                $ref = rtrim($matches[1], '],.)');
-            } elseif (preg_match('/Receipt\s+#(\S+)/i', $desc, $matches)) {
-                $ref = rtrim($matches[1], '],.)');
-            }
-
-            if ($ref === '-' && !empty($row['source_type']) && !empty($row['source_id'])) {
-                if (in_array($row['source_type'], ['VoucherMaster', \App\Models\VoucherMaster::class, 'App\Models\VoucherMaster'])) {
-                    $vm = \App\Models\VoucherMaster::find($row['source_id']);
-                    if ($vm && $vm->voucher_no) {
-                        $ref = $vm->voucher_no;
-                    }
-                } elseif (in_array($row['source_type'], ['ReceiptsVoucher', \App\Models\ReceiptsVoucher::class])) {
-                    $rv = \App\Models\ReceiptsVoucher::find($row['source_id']);
-                    if ($rv && $rv->rvid) {
-                        $ref = $rv->rvid;
-                    }
-                }
-            }
-
-            $entryDate = $row['date'];
-            if ($entryDate instanceof \Carbon\Carbon) {
-                $formattedDate = $entryDate->format('d-M-Y');
-            } else {
-                $formattedDate = \Carbon\Carbon::parse($entryDate)->format('d-M-Y');
-            }
-
-            return [
-                'date' => $formattedDate,
-                'invoice' => $ref,
-                'description' => $desc,
-                'debit' => $row['debit'] ?? 0,
-                'credit' => $row['credit'] ?? 0,
-                'balance' => $row['balance'] ?? 0,
-            ];
-        });
-
-        return response()->json([
+        return [
+            'is_all_customers' => false,
             'customer' => $customer,
+            'zone_name' => $custZoneName,
+            'start_date' => $start,
+            'end_date' => $end,
             'opening_balance' => $ledgerData['opening_balance'],
             'closing_balance' => $ledgerData['closing_balance'] ?? $ledgerData['opening_balance'],
+            'total_debit' => $totalDebit,
+            'total_credit' => $totalCredit,
             'transactions' => $transactions,
             'report_period' => "$start to $end",
-        ]);
+        ];
+    }
+
+    /**
+     * Batch-load VoucherMaster and ReceiptsVoucher models referenced by ledger rows.
+     */
+    private function preloadCustomerSourceRecords(array $rows): array
+    {
+        $vmIds = [];
+        $rvIds = [];
+
+        foreach ($rows as $row) {
+            $st = $row['source_type'] ?? null;
+            $sid = $row['source_id'] ?? null;
+            if (!$st || !$sid) {
+                continue;
+            }
+            if (in_array($st, ['VoucherMaster', \App\Models\VoucherMaster::class, 'App\Models\VoucherMaster'], true)) {
+                $vmIds[] = $sid;
+            } elseif (in_array($st, ['ReceiptsVoucher', \App\Models\ReceiptsVoucher::class], true)) {
+                $rvIds[] = $sid;
+            }
+        }
+
+        $voucherMap = !empty($vmIds)
+            ? \App\Models\VoucherMaster::whereIn('id', array_unique($vmIds))->get()->keyBy('id')->all()
+            : [];
+
+        $receiptMap = !empty($rvIds)
+            ? \App\Models\ReceiptsVoucher::whereIn('id', array_unique($rvIds))->get()->keyBy('id')->all()
+            : [];
+
+        return [$voucherMap, $receiptMap];
+    }
+
+    /**
+     * Format a single customer ledger transaction row consistently.
+     */
+    private function formatCustomerLedgerRow(
+        array $row,
+        ?string $customerName,
+        array $voucherMap,
+        array $receiptMap,
+        bool $useDetailedRemarks = false
+    ): array {
+        $desc = $row['description'] ?? '';
+        $sourceType = $row['source_type'] ?? null;
+        $sourceId = $row['source_id'] ?? null;
+        $vm = null;
+        $rv = null;
+
+        if ($sourceType && $sourceId) {
+            if (in_array($sourceType, ['VoucherMaster', \App\Models\VoucherMaster::class, 'App\Models\VoucherMaster'], true)) {
+                $vm = $voucherMap[$sourceId] ?? null;
+            } elseif (in_array($sourceType, ['ReceiptsVoucher', \App\Models\ReceiptsVoucher::class], true)) {
+                $rv = $receiptMap[$sourceId] ?? null;
+            }
+        }
+
+        $rawDesc = $desc;
+        if ($useDetailedRemarks && $vm && !empty($vm->remarks) && (
+            $desc === 'Credit Settlement' ||
+            $desc === 'Refund to Customer' ||
+            stripos($desc, 'Payment for Invoice') === 0 ||
+            empty($desc)
+        )) {
+            $desc = $vm->remarks;
+        }
+
+        // Try to find payment account name for receipt entries
+        $accountName = '';
+        if (($row['credit'] ?? 0) > 0 && $sourceType) {
+            $accountName = $this->getPaymentAccountName($sourceType, $sourceId);
+        }
+        if ($accountName && stripos($desc, '[A/C:') === false) {
+            $desc .= ' [A/C: ' . $accountName . ']';
+        }
+
+        $ref = '-';
+        $searchSource = $rawDesc . ' ' . $desc;
+        if (preg_match('/(INV-[\w-]+|SO-[\w-]+|CI-[\w-]+|CM-[\w-]+|SR-[\w-]+|RE-[\w-]+|PINV-[\w-]+|PUR-[\w-]+|PO-[\w-]+|TAX-[\w-]+|PRET-[\w-]+|RVID-[\w-]+|PVID-[\w-]+|RV-[\w-]+|PV-[\w-]+|JV-[\w-]+)/i', $searchSource, $matches)) {
+            $ref = strtoupper(rtrim($matches[1], '],.)'));
+        } elseif (preg_match('/(?:Invoice|Receipt|Bill|Payment|Return|Ref)[\s:#]+([A-Za-z0-9\-_]+)/i', $searchSource, $matches)) {
+            $ref = strtoupper(rtrim($matches[1], '],.)'));
+        } elseif (preg_match('/Invoice\s+#(\S+)/i', $searchSource, $matches)) {
+            $ref = rtrim($matches[1], '],.)');
+        } elseif (preg_match('/Receipt\s+#(\S+)/i', $searchSource, $matches)) {
+            $ref = rtrim($matches[1], '],.)');
+        }
+
+        if ($vm && $vm->voucher_type === \App\Models\VoucherMaster::TYPE_RECEIPT && !empty($vm->voucher_no)) {
+            $ref = $vm->voucher_no;
+        } elseif ($ref === '-') {
+            if ($vm && $vm->voucher_no) {
+                $ref = $vm->voucher_no;
+            } elseif ($rv && $rv->rvid) {
+                $ref = $rv->rvid;
+            }
+        }
+
+        $entryDate = $row['date'];
+        if ($entryDate instanceof \Carbon\Carbon) {
+            $formattedDate = $entryDate->format('d-M-Y');
+            $sortDate = $entryDate->format('Y-m-d');
+        } else {
+            $parsed = \Carbon\Carbon::parse($entryDate);
+            $formattedDate = $parsed->format('d-M-Y');
+            $sortDate = $parsed->format('Y-m-d');
+        }
+
+        $result = [
+            'sort_date' => $sortDate,
+            'date' => $formattedDate,
+            'invoice' => $ref,
+            'description' => $desc,
+            'debit' => $row['debit'] ?? 0,
+            'credit' => $row['credit'] ?? 0,
+            'balance' => $row['balance'] ?? 0,
+            'source_type' => $sourceType,
+            'source_id' => $sourceId,
+        ];
+
+        if ($customerName !== null) {
+            $result['customer_name'] = $customerName;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Enrich customer ledger transactions with Sale / SaleReturn product details.
+     */
+    private function enrichCustomerTransactionsWithDetails(array $transactions, array $voucherMap): array
+    {
+        $saleInvoiceNos = [];
+        $returnInvoiceNos = [];
+
+        foreach ($transactions as $t) {
+            $ref = $t['invoice'] ?? '';
+            $desc = $t['description'] ?? '';
+            $vm = ($t['source_type'] && in_array($t['source_type'], ['VoucherMaster', \App\Models\VoucherMaster::class, 'App\Models\VoucherMaster'], true))
+                ? ($voucherMap[$t['source_id']] ?? null)
+                : null;
+
+            $isSaleRow = ((float) ($t['debit'] ?? 0) > 0) && (
+                stripos($desc, 'Sale Invoice') !== false ||
+                ($vm && $vm->voucher_type === \App\Models\VoucherMaster::TYPE_JOURNAL && stripos((string) $vm->remarks, 'Sale Invoice') !== false)
+            );
+
+            $isReturnRow = ((float) ($t['credit'] ?? 0) > 0) && (
+                stripos($desc, 'Sale Return') !== false ||
+                stripos($ref, 'SR-') === 0
+            );
+
+            if ($isSaleRow && $ref && $ref !== '-') {
+                $saleInvoiceNos[] = $ref;
+            } elseif ($isReturnRow && $ref && $ref !== '-') {
+                $returnInvoiceNos[] = $ref;
+            }
+        }
+
+        $salesByInv = [];
+        if (!empty($saleInvoiceNos)) {
+            $sales = \App\Models\Sale::with(['items.product.unit', 'items.productSet', 'warehouse'])
+                ->whereIn('invoice_no', array_unique($saleInvoiceNos))
+                ->get();
+            foreach ($sales as $s) {
+                $salesByInv[strtoupper((string) $s->invoice_no)] = $s;
+            }
+        }
+
+        $returnsByInv = [];
+        if (!empty($returnInvoiceNos)) {
+            $returns = \App\Models\SaleReturn::with(['items.product.unit'])
+                ->whereIn('return_invoice', array_unique($returnInvoiceNos))
+                ->get();
+            foreach ($returns as $sr) {
+                $returnsByInv[strtoupper((string) $sr->return_invoice)] = $sr;
+            }
+        }
+
+        foreach ($transactions as &$t) {
+            $refUpper = strtoupper((string) ($t['invoice'] ?? ''));
+            $desc = $t['description'] ?? '';
+            $vm = ($t['source_type'] && in_array($t['source_type'], ['VoucherMaster', \App\Models\VoucherMaster::class, 'App\Models\VoucherMaster'], true))
+                ? ($voucherMap[$t['source_id']] ?? null)
+                : null;
+
+            $t['items'] = [];
+            $t['sale_meta'] = null;
+            $t['entry_kind'] = 'other';
+
+            $isSaleRow = ((float) ($t['debit'] ?? 0) > 0) && isset($salesByInv[$refUpper]) && (
+                stripos($desc, 'Sale Invoice') !== false ||
+                ($vm && $vm->voucher_type === \App\Models\VoucherMaster::TYPE_JOURNAL)
+            );
+
+            if ($isSaleRow) {
+                $sale = $salesByInv[$refUpper];
+                $t['entry_kind'] = 'sale';
+
+                $itemsList = [];
+                foreach ($sale->items as $item) {
+                    $itemsList[] = $this->formatSaleItemForDetailedLedger($item);
+                }
+                $t['items'] = $itemsList;
+
+                $saleTime = null;
+                if ($sale->created_at && $sale->created_at->format('H:i:s') !== '00:00:00') {
+                    $saleTime = $sale->created_at->format('h:i A');
+                } elseif ($sale->items->isNotEmpty() && $sale->items->first()->created_at) {
+                    $itemTs = \Carbon\Carbon::parse($sale->items->first()->created_at);
+                    if ($itemTs->format('H:i:s') !== '00:00:00') {
+                        $saleTime = $itemTs->format('h:i A');
+                    }
+                }
+
+                $t['sale_meta'] = [
+                    'sale_time' => $saleTime,
+                    'reference' => $sale->reference ?: null,
+                    'warehouse_name' => $sale->warehouse->warehouse_name ?? null,
+                    'gross_amount' => (float) ($sale->total_bill_amount ?? 0),
+                    'extra_discount' => (float) ($sale->total_extradiscount ?? 0),
+                    'shipping_charges' => (float) ($sale->shipping_charges ?? 0),
+                    'cutting_charges' => (float) ($sale->cutting_charges ?? 0),
+                    'cash_paid' => (float) ($sale->cash ?? 0),
+                    'advance_adjusted' => (float) ($sale->advance_adjusted ?? 0),
+                    'net_amount' => (float) ($sale->total_net ?? 0),
+                ];
+            } elseif (((float) ($t['credit'] ?? 0) > 0) && isset($returnsByInv[$refUpper])) {
+                $sr = $returnsByInv[$refUpper];
+                $t['entry_kind'] = 'sale_return';
+
+                $itemsList = [];
+                foreach ($sr->items as $rItem) {
+                    $itemsList[] = $this->formatReturnItemForDetailedLedger($rItem);
+                }
+                $t['items'] = $itemsList;
+            } elseif (stripos($desc, 'Opening Balance') !== false) {
+                $t['entry_kind'] = 'opening';
+            } elseif ((float) ($t['credit'] ?? 0) > 0) {
+                $t['entry_kind'] = 'receipt';
+            } elseif ($vm && $vm->voucher_type === \App\Models\VoucherMaster::TYPE_PAYMENT) {
+                $t['entry_kind'] = 'refund';
+            }
+
+            unset($t['source_type'], $t['source_id']);
+        }
+        unset($t);
+
+        return $transactions;
+    }
+
+    /**
+     * Format a SaleItem line for Detailed Customer Ledger display.
+     */
+    private function formatSaleItemForDetailedLedger($item): array
+    {
+        $variant = $this->decodeItemColorVariant($item->color ?? null);
+
+        if ($item->is_manual) {
+            $name = $item->product_name ?: 'Manual Item';
+        } else {
+            $name = $item->product_name
+                ?: ($variant['name'] ?? null)
+                ?: ($item->product->item_name ?? null)
+                ?: ($item->productSet->name ?? null)
+                ?: 'Item';
+        }
+
+        $specs = [];
+        if (!empty($variant['size']) && $variant['size'] !== '-') {
+            $specs[] = $variant['size'];
+        }
+        if (!empty($variant['color']) && $variant['color'] !== '-') {
+            $specs[] = $variant['color'];
+        }
+        if (!empty($specs) && stripos($name, implode(' ', $specs)) === false) {
+            $name .= ' (' . implode(', ', $specs) . ')';
+        }
+        if (!empty($item->description)) {
+            $name .= ' - ' . $item->description;
+        }
+
+        $qtyNum = (float) (($item->qty ?? 0) > 0 ? $item->qty : ($item->total_pieces ?? 0));
+        $qtyStr = rtrim(rtrim(number_format($qtyNum, 4, '.', ''), '0'), '.');
+        $unit = $variant['unit'] ?? ($item->product->unit->name ?? 'Pcs');
+
+        return [
+            'name' => $name,
+            'qty' => $qtyStr !== '' ? $qtyStr : '0',
+            'unit' => ucfirst(strtolower((string) $unit)),
+            'rate' => (float) ($item->price ?? 0),
+            'discount' => (float) ($item->discount_amount ?? 0),
+            'total' => (float) ($item->total ?? 0),
+        ];
+    }
+
+    /**
+     * Format a SaleReturnItem line for Detailed Customer Ledger display.
+     */
+    private function formatReturnItemForDetailedLedger($rItem): array
+    {
+        $variant = $this->decodeItemColorVariant($rItem->color ?? null);
+        $name = $rItem->product_name
+            ?: ($variant['name'] ?? null)
+            ?: ($rItem->product->item_name ?? null)
+            ?: 'Returned Item';
+
+        $qtyNum = (float) ($rItem->qty ?? 0);
+        $qtyStr = rtrim(rtrim(number_format($qtyNum, 4, '.', ''), '0'), '.');
+        $unit = $rItem->unit ?: ($variant['unit'] ?? ($rItem->product->unit->name ?? 'Pcs'));
+
+        return [
+            'name' => $name,
+            'qty' => $qtyStr !== '' ? $qtyStr : '0',
+            'unit' => ucfirst(strtolower((string) $unit)),
+            'rate' => (float) ($rItem->price ?? 0),
+            'discount' => (float) ($rItem->item_discount ?? 0),
+            'total' => (float) ($rItem->line_total ?? 0),
+        ];
+    }
+
+    /**
+     * Decode base64 or plain JSON variant metadata stored on transaction items.
+     */
+    private function decodeItemColorVariant(?string $rawColor): array
+    {
+        if (empty($rawColor)) {
+            return [];
+        }
+        $b64 = base64_decode($rawColor, true);
+        if ($b64 !== false) {
+            $decoded = json_decode($b64, true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+        $plain = json_decode($rawColor, true);
+        return is_array($plain) ? $plain : [];
     }
 
     /**

@@ -171,18 +171,24 @@
                     </div>
 
                     {{-- Last Buttons with X-Axis Gap --}}
-                    <div class="d-flex align-items-center ms-auto" style="gap: 10px !important;">
-                        <a href="{{ route('sale.return.create_direct') }}" class="btn btn-outline-danger btn-sm px-3 fw-bold d-inline-flex align-items-center" style="height: 32px; border-radius: 6px; font-size: .78rem; margin-right: 8px !important;" title="Create Sale Return">
+                    <div class="d-flex align-items-center ms-auto flex-wrap" style="gap: 8px !important;">
+                        <a href="{{ route('sale.return.create_direct') }}" class="btn btn-outline-danger btn-sm px-3 fw-bold d-inline-flex align-items-center" style="height: 32px; border-radius: 6px; font-size: .78rem;" title="Create Sale Return">
                             <i class="fas fa-undo me-1"></i> Return
                         </a>
-                        <a href="#" id="btnCombinedLedger" class="btn btn-warning btn-sm px-3 fw-bold d-none align-items-center" style="height: 32px; border-radius: 6px; font-size: .78rem; margin-right: 8px !important;">
+                        <a href="#" id="btnCombinedLedger" class="btn btn-warning btn-sm px-3 fw-bold d-none align-items-center" style="height: 32px; border-radius: 6px; font-size: .78rem;">
                             <i class="fas fa-link me-1"></i> Combined
                         </a>
-                        <button type="button" class="btn btn-primary btn-sm px-3 fw-bold d-inline-flex align-items-center btnSearchTrigger" style="height: 32px; border-radius: 6px; font-size: .78rem; margin-right: 8px !important;">
+                        <button type="button" class="btn btn-primary btn-sm px-3 fw-bold d-inline-flex align-items-center btnSearchTrigger" style="height: 32px; border-radius: 6px; font-size: .78rem;">
                             <i class="fas fa-filter me-1"></i> Generate
                         </button>
-                        <button type="button" class="btn btn-light border btn-sm px-3 fw-bold text-secondary d-inline-flex align-items-center btnResetTrigger" style="height: 32px; border-radius: 6px; font-size: .78rem; margin-right: 8px !important;">
+                        <button type="button" class="btn btn-info text-dark btn-sm px-3 fw-bold d-inline-flex align-items-center btnDetailedLedger" style="height: 32px; border-radius: 6px; font-size: .78rem;" title="Open Item-Wise Detailed Customer Ledger">
+                            <i class="fas fa-list-ul me-1"></i> Detailed Ledger
+                        </button>
+                        <button type="button" class="btn btn-light border btn-sm px-3 fw-bold text-secondary d-inline-flex align-items-center btnResetTrigger" style="height: 32px; border-radius: 6px; font-size: .78rem;">
                             <i class="fas fa-undo me-1"></i> Reset
+                        </button>
+                        <button type="button" class="btn btn-success btn-sm px-3 fw-bold d-inline-flex align-items-center btnDownloadPdf" style="height: 32px; border-radius: 6px; font-size: .78rem;">
+                            <i class="fas fa-file-pdf me-1"></i> Download PDF
                         </button>
                         <button type="button" class="btn btn-outline-secondary btn-sm px-3 fw-bold d-inline-flex align-items-center btnPrintReport" style="height: 32px; border-radius: 6px; font-size: .78rem;">
                             <i class="fas fa-print me-1"></i> Print
@@ -281,18 +287,24 @@
                         <input type="date" name="end_date" id="end_date_mob" class="form-control form-control-sm endDateInput" value="{{ date('Y-m-d') }}" style="font-size: 11px;">
                     </div>
 
-                    {{-- 5. Full Width Generate Button --}}
-                    <div class="col-12 my-2">
-                        <button type="button" class="btn btn-primary w-100 py-2 fw-bold rounded-3 shadow-sm btnSearchTrigger" style="background-color: #3b82f6; border-color: #3b82f6; font-size: 13px;">
-                            <i class="fas fa-filter me-1"></i> Generate Report
+                    {{-- 5. Full Width Generate & Detailed Ledger Buttons --}}
+                    <div class="col-12 my-2 d-flex gap-2" style="gap: 8px !important;">
+                        <button type="button" class="btn btn-primary flex-fill py-2 fw-bold rounded-3 shadow-sm btnSearchTrigger" style="background-color: #3b82f6; border-color: #3b82f6; font-size: 13px;">
+                            <i class="fas fa-filter me-1"></i> Generate
+                        </button>
+                        <button type="button" class="btn btn-info text-dark flex-fill py-2 fw-bold rounded-3 shadow-sm btnDetailedLedger" style="font-size: 13px;">
+                            <i class="fas fa-list-ul me-1"></i> Detailed Ledger
                         </button>
                     </div>
 
-                    {{-- 6. Centralized Reset & Print Actions With Horizontal Gap --}}
+                    {{-- 6. Centralized Reset, PDF & Print Actions With Horizontal Gap --}}
                     <div class="col-12">
-                        <div class="d-flex align-items-center justify-content-center gap-2 pt-1" style="gap: 10px !important;">
-                            <button type="button" class="btn btn-light border btn-sm flex-fill fw-bold text-secondary btnResetTrigger" style="font-size: 11px; margin-right: 8px !important;">
+                        <div class="d-flex align-items-center justify-content-center gap-2 pt-1" style="gap: 8px !important;">
+                            <button type="button" class="btn btn-light border btn-sm flex-fill fw-bold text-secondary btnResetTrigger" style="font-size: 11px;">
                                 <i class="fas fa-undo me-1"></i> Reset
+                            </button>
+                            <button type="button" class="btn btn-success btn-sm flex-fill fw-bold btnDownloadPdf" style="font-size: 11px;">
+                                <i class="fas fa-file-pdf me-1"></i> PDF
                             </button>
                             <button type="button" class="btn btn-outline-secondary btn-sm flex-fill fw-bold btnPrintReport" style="font-size: 11px;">
                                 <i class="fas fa-print me-1"></i> Print
@@ -433,6 +445,25 @@
             }
 
             let allCustomers = $('.customerSelect option').clone();
+            let activeCustomerName = 'All Customers';
+
+            function getExportTitle() {
+                let cid = $(".customerSelect").val();
+                if (cid && cid !== 'all') {
+                    let selectedText = $(".customerSelect option:selected").first().text().trim();
+                    return 'Customer Ledger - ' + (selectedText || activeCustomerName);
+                }
+                return 'All Customers';
+            }
+
+            function getCurrentFilterParams() {
+                return $.param({
+                    zone_id: $(".zoneSelect").val() || '',
+                    customer_id: $(".customerSelect").val() || 'all',
+                    start_date: $(".startDateInput").val() || '2000-01-01',
+                    end_date: $(".endDateInput").val() || '{{ date("Y-m-d") }}'
+                });
+            }
 
             // Sync Inputs between Desktop & Mobile
             $('.startDateInput').on('change', function() { $('.startDateInput').val($(this).val()); });
@@ -524,11 +555,24 @@
                 loadLedger();
             });
 
+            $(document).on('click', '.btnDetailedLedger', function() {
+                window.location.href = "{{ route('report.customer.detailed_ledger') }}?" + getCurrentFilterParams();
+            });
+
+            $(document).on('click', '.btnDownloadPdf', function() {
+                window.location.href = "{{ route('report.customer.ledger.pdf') }}?" + getCurrentFilterParams();
+            });
+
             $('.btnResetTrigger').on('click', function() {
                 window.location.href = window.location.pathname + '?reset=1';
             });
 
-            $('.btnPrintReport').on('click', () => window.print());
+            $('.btnPrintReport').on('click', function() {
+                let origTitle = document.title;
+                document.title = getExportTitle();
+                window.print();
+                setTimeout(() => { document.title = origTitle; }, 1000);
+            });
 
             function loadLedger() {
                 let zid = $(".zoneSelect").val();
@@ -560,6 +604,9 @@
 
                     let displayStart = formatDisplayDate(start);
                     let displayEnd = formatDisplayDate(end);
+
+                    activeCustomerName = (res.customer && res.customer.customer_name) ? res.customer.customer_name : 'All Customers';
+                    document.title = getExportTitle();
 
                     // Build Header
                     $("#ledgerHeader").html(`
