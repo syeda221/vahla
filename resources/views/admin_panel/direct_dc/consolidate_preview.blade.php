@@ -396,10 +396,19 @@
                             <tr class="item-row">
                                 <td class="px-3">
                                     <div class="fw-bold text-dark">{{ $mi['product']->item_name ?? 'N/A' }}</div>
-                                    <div class="small text-muted">{!! $vName !!}</div>
+                                    <div class="small text-muted">
+                                        @if(count($dcs) > 1 && !empty($mi['dc_number']))
+                                            <span class="badge bg-secondary-subtle text-secondary border px-1 py-0 me-1" style="font-size: 10px;">{{ $mi['dc_number'] }}</span>
+                                        @endif
+                                        {!! $vName !!}
+                                        @if(!empty($mi['description']))
+                                            <span class="text-secondary ms-1">({{ $mi['description'] }})</span>
+                                        @endif
+                                    </div>
                                     <input type="hidden" name="items[{{ $key }}][product_id]" value="{{ $mi['product_id'] }}">
                                     <input type="hidden" name="items[{{ $key }}][warehouse_id]" value="{{ $mi['warehouse_id'] }}">
                                     <input type="hidden" name="items[{{ $key }}][color]" value="{{ $mi['color'] }}">
+                                    <input type="hidden" name="items[{{ $key }}][description]" value="{{ $mi['description'] ?? '' }}">
                                     <input type="hidden" name="items[{{ $key }}][size_mode]" value="{{ $mi['size_mode'] }}">
                                     <input type="hidden" name="items[{{ $key }}][disp_factor]" value="{{ $mi['disp_factor'] }}">
                                 </td>

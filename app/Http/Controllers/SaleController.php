@@ -3669,13 +3669,7 @@ class SaleController extends Controller
                     $sdc->delete();
                 }
 
-                if ($sale->parent_quotation_id) {
-                    $parentQuo = Sale::with('items')->find($sale->parent_quotation_id);
-                    if ($parentQuo) {
-                        $parentQuo->items()->delete();
-                        $parentQuo->delete();
-                    }
-                }
+                // Do not delete parent quotation so that the original quote history remains intact.
             }
 
             // If it's a posted direct sale / invoice, rollback stock & customer ledger / vouchers
