@@ -5,30 +5,118 @@
     <title>{{ !$is_all_customers ? 'Customer Ledger - ' . ($customer->customer_name ?? 'Customer') : 'All Customers' }}</title>
     <style>
         @page { margin: 12mm 10mm; }
-        body { font-family: 'DejaVu Sans', Arial, sans-serif; font-size: 9.5px; color: #1e293b; margin: 0; padding: 0; }
-        .header { text-align: center; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 10px; }
-        .header h2 { margin: 0; font-size: 16px; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a; }
-        .header p { margin: 2px 0; font-size: 9px; color: #475569; }
-        .header h4 { margin: 6px 0 0; font-size: 11px; text-transform: uppercase; background: #0f172a; color: #fff; display: inline-block; padding: 3px 12px; border-radius: 3px; }
-        .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 9px; }
-        .meta-table td { padding: 3px 6px; vertical-align: top; }
-        .summary-table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
-        .summary-table td { width: 25%; border: 1px solid #cbd5e1; padding: 5px 8px; text-align: center; background: #f8fafc; }
-        .summary-label { font-size: 8px; text-transform: uppercase; color: #64748b; font-weight: bold; }
-        .summary-val { font-size: 10.5px; font-weight: bold; margin-top: 2px; color: #0f172a; }
-        .ledger-table { width: 100%; border-collapse: collapse; }
+        body {
+            font-family: 'DejaVu Sans', Arial, sans-serif;
+            font-size: 9.5px;
+            color: #1e3a8a;
+            margin: 0;
+            padding: 0;
+        }
+        .header-table {
+            width: 100%;
+            border-collapse: collapse;
+            border-bottom: 2px solid #3b82f6;
+            margin-bottom: 10px;
+        }
+        .header-table td {
+            vertical-align: top;
+            padding-bottom: 8px;
+        }
+        .title-badge {
+            display: inline-block;
+            background-color: #3b82f6;
+            color: #ffffff;
+            font-weight: bold;
+            font-size: 10.5px;
+            padding: 3px 11px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            border-radius: 2px;
+            margin-bottom: 5px;
+        }
+        .customer-heading {
+            font-size: 15px;
+            font-weight: bold;
+            color: #1e40af;
+            text-transform: uppercase;
+            margin: 2px 0 4px 0;
+        }
+        .meta-line {
+            font-size: 9px;
+            color: #1e3a8a;
+            line-height: 1.45;
+        }
+        .company-right {
+            text-align: right;
+            font-size: 8.5px;
+            color: #1e3a8a;
+            line-height: 1.4;
+        }
+        .company-logo {
+            max-height: 50px;
+            width: auto;
+            margin-bottom: 4px;
+        }
+        .summary-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 10px;
+        }
+        .summary-table td {
+            width: 25%;
+            border: 1px solid #3b82f6;
+            padding: 5px 8px;
+            text-align: center;
+            background: #e0f2fe;
+        }
+        .summary-label {
+            font-size: 7.5px;
+            text-transform: uppercase;
+            color: #1e3a8a;
+            font-weight: bold;
+        }
+        .summary-val {
+            font-size: 10.5px;
+            font-weight: bold;
+            margin-top: 2px;
+            color: #1e40af;
+        }
+        .ledger-table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 1px solid #3b82f6;
+        }
         .ledger-table thead { display: table-header-group; }
-        .ledger-table th { background: #1e293b; color: #ffffff; padding: 5px; font-size: 8.5px; text-align: left; border: 1px solid #1e293b; }
-        .ledger-table td { padding: 5px; border: 1px solid #cbd5e1; vertical-align: top; font-size: 8.5px; }
-        .items-subtable { width: 100%; border-collapse: collapse; margin-top: 4px; background: #f8fafc; }
-        .items-subtable th { background: #e2e8f0; color: #0f172a; padding: 3px 4px; font-size: 7.5px; border: 1px solid #cbd5e1; }
-        .items-subtable td { padding: 3px 4px; font-size: 8px; border: 1px solid #e2e8f0; color: #334155; }
-        .meta-note { margin-top: 3px; font-size: 7.5px; color: #3730a3; }
+        .ledger-table th {
+            background-color: #374151;
+            color: #ffffff;
+            padding: 6px 5px;
+            font-size: 8.5px;
+            text-align: left;
+            border: 1px solid #3b82f6;
+            text-transform: uppercase;
+        }
+        .ledger-table td {
+            padding: 5px;
+            border: 1px solid #3b82f6;
+            vertical-align: top;
+            font-size: 8.5px;
+            color: #000000;
+        }
+        .row-even { background-color: #f0f9ff; }
+        .row-highlight { background-color: #e0f2fe; font-weight: bold; color: #1e3a8a; }
+        .product-bullets {
+            margin: 3px 0 0 0;
+            padding-left: 14px;
+            font-size: 8px;
+            color: #1e293b;
+            line-height: 1.4;
+        }
+        .product-bullets li { margin-bottom: 1.5px; }
         .text-right { text-align: right !important; }
         .text-center { text-align: center !important; }
         .text-danger { color: #b91c1c; font-weight: bold; }
         .text-success { color: #15803d; font-weight: bold; }
-        .bg-light { background: #f1f5f9; font-weight: bold; }
     </style>
 </head>
 <body>
@@ -38,30 +126,36 @@
         $closingLabel = $closingBal >= 0 ? 'Dr' : 'Cr';
     @endphp
 
-    <div class="header">
-        <h2>{{ \App\Models\Setting::get('company_name', 'VAHLA MILL STORE') }}</h2>
-        <p>{{ \App\Models\Setting::get('company_address', 'Hanif Garden Dry Port Road Near Soha Mall Faisalabad') }}</p>
-        <h4>DETAILED CUSTOMER LEDGER (MATERIAL &amp; PRODUCT WISE)</h4>
-    </div>
-
-    <table class="meta-table">
+    <table class="header-table">
         <tr>
-            <td style="width: 60%;">
-                <strong>Customer Name:</strong> <span style="font-size: 11px;">{{ $custDisplayName }}</span><br>
-                @if(!empty($zone_name))
-                    <strong>Zone:</strong> {{ $zone_name }}<br>
-                @endif
-                @if(!$is_all_customers && !empty($customer->mobile))
-                    <strong>Mobile:</strong> {{ $customer->mobile }}<br>
-                @endif
-                @if(!$is_all_customers && !empty($customer->address))
-                    <strong>Address:</strong> {{ $customer->address }}
-                @endif
+            <td style="width: 56%; text-align: left;">
+                <div class="title-badge">DETAILED CUSTOMER LEDGER</div>
+                <div class="customer-heading">{{ $custDisplayName }}</div>
+                <div class="meta-line">
+                    @if(!empty($zone_name))
+                        <strong>Zone:</strong> {{ $zone_name }} &nbsp;|&nbsp;
+                    @endif
+                    @if(!$is_all_customers && !empty($customer->mobile))
+                        <strong>Mobile:</strong> {{ $customer->mobile }}<br>
+                    @endif
+                    @if(!$is_all_customers && !empty($customer->address))
+                        <strong>Address:</strong> {{ $customer->address }}<br>
+                    @endif
+                    <strong>Period:</strong> {{ \Carbon\Carbon::parse($start_date)->format('d-M-Y') }} to {{ \Carbon\Carbon::parse($end_date)->format('d-M-Y') }}<br>
+                    <strong>Currency:</strong> PKR &nbsp;|&nbsp; <strong>Printed:</strong> {{ date('d-M-Y h:i A') }}
+                </div>
             </td>
-            <td class="text-right" style="width: 40%;">
-                <strong>Period:</strong> {{ \Carbon\Carbon::parse($start_date)->format('d-M-Y') }} to {{ \Carbon\Carbon::parse($end_date)->format('d-M-Y') }}<br>
-                <strong>Generated On:</strong> {{ date('d-M-Y h:i A') }}<br>
-                <strong>Currency:</strong> PKR
+            <td class="company-right" style="width: 44%;">
+                @if(!empty($company_logo_base64))
+                    <img src="{{ $company_logo_base64 }}" alt="Company Logo" class="company-logo"><br>
+                @else
+                    <div style="font-size: 14px; font-weight: bold; color: #1e40af; margin-bottom: 3px;">{{ \App\Models\Setting::get('company_name', 'VAHLA MILL STORE') }}</div>
+                @endif
+                <div>{{ \App\Models\Setting::get('company_address', 'SHOP NO. 91/1, OPP: FG GIRLS HIGH SCHOOL, SADDAR BAZAR HYDERABAD SINDH') }}</div>
+                <div>{{ \App\Models\Setting::get('company_phone', '+92-022-2781224 / 0300-3077299') }}</div>
+                @if(\App\Models\Setting::get('company_ntn'))
+                    <div><strong>NTN:</strong> {{ \App\Models\Setting::get('company_ntn') }}</div>
+                @endif
             </td>
         </tr>
     </table>
@@ -90,17 +184,17 @@
     <table class="ledger-table">
         <thead>
             <tr>
-                <th style="width: 10%;">Date</th>
-                <th style="width: 10%;">Ref / Inv</th>
-                <th style="width: 14%;">Customer</th>
-                <th>Material / Product &amp; Particulars</th>
-                <th style="width: 11%;" class="text-right">Debit (Dr)</th>
-                <th style="width: 11%;" class="text-right">Credit (Cr)</th>
-                <th style="width: 12%;" class="text-right">Overall Bal</th>
+                <th style="width: 10%; text-align: center;">Date</th>
+                <th style="width: 11%; text-align: center;">Ref / Inv</th>
+                <th style="width: 15%;">Customer</th>
+                <th>Products / Particulars</th>
+                <th style="width: 11%; text-align: right;">Debit (Dr)</th>
+                <th style="width: 11%; text-align: right;">Credit (Cr)</th>
+                <th style="width: 13%; text-align: right;">Overall Bal</th>
             </tr>
         </thead>
         <tbody>
-            <tr class="bg-light">
+            <tr class="row-highlight">
                 <td class="text-center">-</td>
                 <td class="text-center">-</td>
                 <td class="text-center">-</td>
@@ -109,64 +203,34 @@
                 <td class="text-right">-</td>
                 <td class="text-right">Rs {{ number_format((float) $opening_balance, 2) }}</td>
             </tr>
-            @foreach($transactions as $t)
+            @foreach($transactions as $idx => $t)
                 @php
                     $dr = (float) ($t['debit'] ?? 0);
                     $cr = (float) ($t['credit'] ?? 0);
                     $bal = (float) ($t['balance'] ?? 0);
-                    $items = $t['items'] ?? [];
+                    $productNames = $t['product_names'] ?? [];
+                    if (empty($productNames) && !empty($t['items'])) {
+                        $productNames = array_values(array_unique(array_filter(array_map(fn($it) => $it['product_name_only'] ?? ($it['name'] ?? null), $t['items']))));
+                    }
                     $meta = $t['sale_meta'] ?? null;
                 @endphp
-                <tr>
+                <tr class="{{ $idx % 2 === 1 ? 'row-even' : '' }}">
                     <td class="text-center">
                         {{ $t['date'] }}
                         @if(!empty($meta['sale_time']))
-                            <br><span style="font-size: 7.5px; color: #64748b;">{{ $meta['sale_time'] }}</span>
+                            <br><span style="font-size: 7px; color: #475569;">{{ $meta['sale_time'] }}</span>
                         @endif
                     </td>
                     <td class="text-center"><strong>{{ $t['invoice'] ?? '-' }}</strong></td>
-                    <td>{{ $t['customer_name'] ?? $custDisplayName }}</td>
+                    <td style="color: #1e3a8a;"><strong>{{ $t['customer_name'] ?? $custDisplayName }}</strong></td>
                     <td>
-                        <div><strong>{{ $t['description'] ?? '-' }}</strong></div>
-                        @if(!empty($items))
-                            <table class="items-subtable">
-                                <thead>
-                                    <tr>
-                                        <th style="width: 6%;" class="text-center">#</th>
-                                        <th>{{ ($t['entry_kind'] ?? '') === 'sale_return' ? 'Returned Material' : 'Material / Product' }}</th>
-                                        <th style="width: 16%;" class="text-center">Qty</th>
-                                        <th style="width: 16%;" class="text-right">Rate</th>
-                                        <th style="width: 12%;" class="text-right">Disc</th>
-                                        <th style="width: 18%;" class="text-right">Total</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach($items as $idx => $it)
-                                        <tr>
-                                            <td class="text-center">{{ $idx + 1 }}</td>
-                                            <td>{{ $it['name'] }}</td>
-                                            <td class="text-center">{{ $it['qty'] }} {{ $it['unit'] }}</td>
-                                            <td class="text-right">Rs {{ number_format((float) $it['rate'], 2) }}</td>
-                                            <td class="text-right">{{ ($it['discount'] ?? 0) > 0 ? 'Rs ' . number_format((float) $it['discount'], 2) : '-' }}</td>
-                                            <td class="text-right"><strong>Rs {{ number_format((float) $it['total'], 2) }}</strong></td>
-                                        </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
-                        @endif
-                        @if(!empty($meta))
-                            @php
-                                $notes = [];
-                                if (!empty($meta['reference'])) $notes[] = 'Ref: ' . $meta['reference'];
-                                if (($meta['extra_discount'] ?? 0) > 0) $notes[] = 'Extra Disc: -Rs ' . number_format($meta['extra_discount'], 2);
-                                if (($meta['shipping_charges'] ?? 0) > 0) $notes[] = 'Shipping: +Rs ' . number_format($meta['shipping_charges'], 2);
-                                if (($meta['cutting_charges'] ?? 0) > 0) $notes[] = 'Cutting: +Rs ' . number_format($meta['cutting_charges'], 2);
-                                if (($meta['cash_paid'] ?? 0) > 0) $notes[] = 'Cash at Sale: Rs ' . number_format($meta['cash_paid'], 2);
-                                if (($meta['advance_adjusted'] ?? 0) > 0) $notes[] = 'Adv Adj: Rs ' . number_format($meta['advance_adjusted'], 2);
-                            @endphp
-                            @if(!empty($notes))
-                                <div class="meta-note">{{ implode(' | ', $notes) }}</div>
-                            @endif
+                        <div style="color: #1e3a8a;"><strong>{{ $t['description'] ?? '-' }}</strong></div>
+                        @if(!empty($productNames))
+                            <ul class="product-bullets">
+                                @foreach($productNames as $pName)
+                                    <li>{{ $pName }}</li>
+                                @endforeach
+                            </ul>
                         @endif
                     </td>
                     <td class="text-right text-danger">{{ $dr > 0 ? 'Rs ' . number_format($dr, 2) : '-' }}</td>
@@ -174,7 +238,7 @@
                     <td class="text-right"><strong>Rs {{ number_format(abs($bal), 2) }} {{ $bal >= 0 ? 'Dr' : 'Cr' }}</strong></td>
                 </tr>
             @endforeach
-            <tr class="bg-light">
+            <tr class="row-highlight">
                 <td colspan="4" class="text-right">Overall Totals &amp; Closing Balance:</td>
                 <td class="text-right text-danger">Rs {{ number_format((float) $total_debit, 2) }}</td>
                 <td class="text-right text-success">Rs {{ number_format((float) $total_credit, 2) }}</td>

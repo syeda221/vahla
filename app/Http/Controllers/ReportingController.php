@@ -1911,14 +1911,16 @@ class ReportingController extends Controller
     {
         $customers = DB::table('customers')->select('id', 'customer_name', 'zone', 'linked_vendor_id')->orderBy('customer_name')->get();
         $zones = \App\Models\Zone::orderBy('zone')->get();
+        $companyLogo = $this->resolveCompanyLogo()['path'];
 
-        return view('admin_panel.reporting.customer_ledger_report', compact('customers', 'zones'));
+        return view('admin_panel.reporting.customer_ledger_report', compact('customers', 'zones', 'companyLogo'));
     }
 
     public function customer_detailed_ledger_report(Request $request)
     {
         $customers = DB::table('customers')->select('id', 'customer_name', 'zone', 'mobile', 'address', 'linked_vendor_id')->orderBy('customer_name')->get();
         $zones = \App\Models\Zone::orderBy('zone')->get();
+        $companyLogo = $this->resolveCompanyLogo()['path'];
 
         $selectedCustomerId = $request->get('customer_id', 'all');
         $selectedZoneId = $request->get('zone_id', '');
@@ -1928,6 +1930,7 @@ class ReportingController extends Controller
         return view('admin_panel.reporting.customer_detailed_ledger_report', compact(
             'customers',
             'zones',
+            'companyLogo',
             'selectedCustomerId',
             'selectedZoneId',
             'startDate',
@@ -1968,6 +1971,10 @@ class ReportingController extends Controller
             abort(404, $payload['error']);
         }
 
+        $logo = $this->resolveCompanyLogo(true);
+        $payload['company_logo'] = $logo['path'];
+        $payload['company_logo_base64'] = $logo['base64'];
+
         $filename = $this->buildCustomerLedgerPdfFilename($request->customer_id, $payload['customer']);
         $pdf = Pdf::loadView('admin_panel.reporting.customer_ledger_pdf', $payload)->setPaper('a4', 'portrait');
 
@@ -1981,10 +1988,49 @@ class ReportingController extends Controller
             abort(404, $payload['error']);
         }
 
+        $logo = $this->resolveCompanyLogo(true);
+        $payload['company_logo'] = $logo['path'];
+        $payload['company_logo_base64'] = $logo['base64'];
+
         $filename = $this->buildCustomerLedgerPdfFilename($request->customer_id, $payload['customer']);
         $pdf = Pdf::loadView('admin_panel.reporting.customer_detailed_ledger_pdf', $payload)->setPaper('a4', 'portrait');
 
         return $pdf->download($filename);
+    }
+
+    /**
+     * Resolve the active Vahla company logo path (and optional base64 URI for DomPDF).
+     */
+    private function resolveCompanyLogo(bool $includeBase64 = false): array
+    {
+        $candidates = array_filter([
+            \App\Models\Setting::get('company_logo'),
+            'storage/settings/wyGOxkWbD91UardqrGhOkinftnF5Kq49l5eWo3Ur.png',
+            'storage/settings/fDqhIpEeIMkyRwN8po7SyXQwIG8VoN5csDC2D82n.png',
+        ]);
+
+        $resolvedPath = null;
+        foreach ($candidates as $relPath) {
+            if (file_exists(public_path($relPath))) {
+                $resolvedPath = $relPath;
+                break;
+            }
+        }
+
+        $base64 = null;
+        if ($includeBase64 && $resolvedPath) {
+            $fullPath = public_path($resolvedPath);
+            $ext = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION) ?: 'png');
+            $raw = @file_get_contents($fullPath);
+            if ($raw !== false) {
+                $base64 = 'data:image/' . ($ext === 'jpg' ? 'jpeg' : $ext) . ';base64,' . base64_encode($raw);
+            }
+        }
+
+        return [
+            'path' => $resolvedPath,
+            'base64' => $base64,
+        ];
     }
 
     /**
@@ -2332,6 +2378,7 @@ class ReportingController extends Controller
                 : null;
 
             $t['items'] = [];
+            $t['product_names'] = [];
             $t['sale_meta'] = null;
             $t['entry_kind'] = 'other';
 
@@ -2345,10 +2392,14 @@ class ReportingController extends Controller
                 $t['entry_kind'] = 'sale';
 
                 $itemsList = [];
+                $productNames = [];
                 foreach ($sale->items as $item) {
-                    $itemsList[] = $this->formatSaleItemForDetailedLedger($item);
+                    $formattedItem = $this->formatSaleItemForDetailedLedger($item);
+                    $itemsList[] = $formattedItem;
+                    $productNames[] = $formattedItem['product_name_only'];
                 }
                 $t['items'] = $itemsList;
+                $t['product_names'] = array_values(array_unique(array_filter($productNames)));
 
                 $saleTime = null;
                 if ($sale->created_at && $sale->created_at->format('H:i:s') !== '00:00:00') {
@@ -2363,24 +2414,20 @@ class ReportingController extends Controller
                 $t['sale_meta'] = [
                     'sale_time' => $saleTime,
                     'reference' => $sale->reference ?: null,
-                    'warehouse_name' => $sale->warehouse->warehouse_name ?? null,
-                    'gross_amount' => (float) ($sale->total_bill_amount ?? 0),
-                    'extra_discount' => (float) ($sale->total_extradiscount ?? 0),
-                    'shipping_charges' => (float) ($sale->shipping_charges ?? 0),
-                    'cutting_charges' => (float) ($sale->cutting_charges ?? 0),
-                    'cash_paid' => (float) ($sale->cash ?? 0),
-                    'advance_adjusted' => (float) ($sale->advance_adjusted ?? 0),
-                    'net_amount' => (float) ($sale->total_net ?? 0),
                 ];
             } elseif (((float) ($t['credit'] ?? 0) > 0) && isset($returnsByInv[$refUpper])) {
                 $sr = $returnsByInv[$refUpper];
                 $t['entry_kind'] = 'sale_return';
 
                 $itemsList = [];
+                $productNames = [];
                 foreach ($sr->items as $rItem) {
-                    $itemsList[] = $this->formatReturnItemForDetailedLedger($rItem);
+                    $formattedItem = $this->formatReturnItemForDetailedLedger($rItem);
+                    $itemsList[] = $formattedItem;
+                    $productNames[] = $formattedItem['name'];
                 }
                 $t['items'] = $itemsList;
+                $t['product_names'] = array_values(array_unique(array_filter($productNames)));
             } elseif (stripos($desc, 'Opening Balance') !== false) {
                 $t['entry_kind'] = 'opening';
             } elseif ((float) ($t['credit'] ?? 0) > 0) {
@@ -2404,9 +2451,9 @@ class ReportingController extends Controller
         $variant = $this->decodeItemColorVariant($item->color ?? null);
 
         if ($item->is_manual) {
-            $name = $item->product_name ?: 'Manual Item';
+            $baseName = $item->product_name ?: 'Manual Item';
         } else {
-            $name = $item->product_name
+            $baseName = $item->product_name
                 ?: ($variant['name'] ?? null)
                 ?: ($item->product->item_name ?? null)
                 ?: ($item->productSet->name ?? null)
@@ -2420,9 +2467,11 @@ class ReportingController extends Controller
         if (!empty($variant['color']) && $variant['color'] !== '-') {
             $specs[] = $variant['color'];
         }
-        if (!empty($specs) && stripos($name, implode(' ', $specs)) === false) {
-            $name .= ' (' . implode(', ', $specs) . ')';
+        if (!empty($specs) && stripos($baseName, implode(' ', $specs)) === false) {
+            $baseName .= ' (' . implode(', ', $specs) . ')';
         }
+
+        $name = $baseName;
         if (!empty($item->description)) {
             $name .= ' - ' . $item->description;
         }
@@ -2432,6 +2481,7 @@ class ReportingController extends Controller
         $unit = $variant['unit'] ?? ($item->product->unit->name ?? 'Pcs');
 
         return [
+            'product_name_only' => $baseName,
             'name' => $name,
             'qty' => $qtyStr !== '' ? $qtyStr : '0',
             'unit' => ucfirst(strtolower((string) $unit)),

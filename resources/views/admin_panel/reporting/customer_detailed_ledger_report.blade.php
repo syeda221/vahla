@@ -2,6 +2,14 @@
 
 @section('content')
 <style>
+    :root {
+        --pad-blue: #1e40af;
+        --pad-light-blue: #e0f2fe;
+        --pad-border: #3b82f6;
+        --pad-text: #1e3a8a;
+        --pad-header-bg: #374151;
+    }
+
     .sale-report-container {
         padding: 10px 14px;
         background: #f1f5f9;
@@ -47,12 +55,12 @@
 
     .mob-card {
         border-radius: 12px;
-        border: 1px solid #e2e8f0;
+        border: 1px solid #bfdbfe;
         background: #ffffff;
     }
     .mob-metric-card {
         border-radius: 10px;
-        border: 1px solid #e2e8f0;
+        border: 1px solid #bfdbfe;
         background: #ffffff;
         padding: 10px 6px;
         text-align: center;
@@ -73,64 +81,47 @@
         max-height: calc(100vh - 265px);
         min-height: 380px;
         overflow-y: auto;
-        border: 1px solid #cbd5e1;
+        border: 1px solid var(--pad-border);
         border-radius: 8px;
         background: #ffffff;
     }
     .report-table {
         font-size: .78rem;
         margin-bottom: 0;
+        border-color: var(--pad-border);
     }
     .report-table thead th {
         position: sticky;
         top: 0;
         z-index: 10;
-        background-color: #1e293b !important;
+        background-color: var(--pad-header-bg) !important;
         color: #ffffff !important;
         font-size: .75rem;
         font-weight: 700;
         padding: 9px 10px;
-        border-bottom: 2px solid #334155;
+        border: 1px solid var(--pad-border) !important;
         white-space: nowrap;
-    }
-
-    .detail-items-table {
-        width: 100%;
-        border-collapse: collapse;
-        margin-top: 6px;
-        font-size: .72rem;
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-    }
-    .detail-items-table th {
-        background: #e2e8f0;
-        color: #1e293b;
-        font-weight: 700;
-        padding: 4px 6px;
-        border: 1px solid #cbd5e1;
-        font-size: .68rem;
         text-transform: uppercase;
     }
-    .detail-items-table td {
-        padding: 4px 6px;
-        border: 1px solid #e2e8f0;
-        color: #334155;
-        vertical-align: middle;
+    .report-table tbody td {
+        border: 1px solid var(--pad-border) !important;
+        color: #000000;
+        vertical-align: top;
     }
-    .detail-meta-tags {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        margin-top: 5px;
-        font-size: .70rem;
+    .report-table tbody tr:nth-child(even) {
+        background-color: rgba(224, 242, 254, 0.4);
     }
-    .detail-meta-tag {
-        background: #eef2ff;
-        color: #3730a3;
-        border: 1px solid #c7d2fe;
-        border-radius: 4px;
-        padding: 1px 6px;
-        font-weight: 600;
+
+    .product-bullets {
+        margin: 4px 0 0 0;
+        padding-left: 16px;
+        font-size: .75rem;
+        color: #1e293b;
+        line-height: 1.45;
+    }
+    .product-bullets li {
+        margin-bottom: 2px;
+        font-weight: 500;
     }
 
     .balance-positive {
@@ -144,27 +135,95 @@
 
     @media print {
         @page { size: A4 portrait; margin: 0; }
-        body { background: #ffffff !important; font-size: 11px; color: #000; padding: 12mm 10mm !important; }
+        * {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+        }
+        body {
+            background: #ffffff !important;
+            font-size: 10.5px;
+            color: var(--pad-text) !important;
+            padding: 10mm 10mm !important;
+        }
         .no-print, header, .sidebar, .navbar, .rt_nav_header, footer, .sale-report-container > .card.no-print { display: none !important; }
         .app-page-body { padding-top: 0 !important; margin-top: 0 !important; }
         .sale-report-container { padding: 0 !important; background: #fff !important; min-height: auto !important; margin-top: 0 !important; }
         .d-md-none { display: none !important; }
         .d-md-block { display: block !important; }
+
         .sale-table-wrap { height: auto !important; max-height: none !important; overflow: visible !important; border: none !important; }
-        .report-table { width: 100% !important; border-collapse: collapse !important; border: 1px solid #000 !important; }
-        .report-table th, .report-table td { border: 1px solid #000 !important; padding: 5px !important; color: #000 !important; background: transparent !important; }
-        .report-table thead th { position: static !important; background-color: #fff !important; color: #000 !important; border-bottom: 2px solid #000 !important; text-align: center !important; font-size: 11px !important; text-transform: uppercase; }
-        .detail-items-table { background: #fff !important; border: 1px solid #666 !important; }
-        .detail-items-table th { background: #f1f5f9 !important; color: #000 !important; border: 1px solid #666 !important; }
-        .detail-items-table td { border: 1px solid #999 !important; color: #000 !important; }
-        .detail-meta-tag { border: 1px solid #666 !important; color: #000 !important; background: transparent !important; }
-        .badge { border: none !important; color: #000 !important; padding: 0 !important; font-weight: bold !important; background: transparent !important; box-shadow: none !important; }
-        .text-primary, .text-danger, .text-success, .text-dark, .text-muted { color: #000 !important; }
-        .print-header { display: block !important; text-align: center; margin-bottom: 12px; }
-        .print-header h2 { font-weight: 900; margin: 0; font-size: 20px; text-transform: uppercase; }
-        .print-header h4 { font-weight: 800; margin: 6px 0; font-size: 15px; text-transform: uppercase; letter-spacing: 1px; }
-        .print-header p { margin: 2px 0; font-size: 10px; }
-        .print-meta-info { display: flex !important; justify-content: space-between; margin-bottom: 10px; font-weight: bold; font-size: 11px; }
+        .report-table { width: 100% !important; border-collapse: collapse !important; border: 1.2px solid #3b82f6 !important; }
+        .report-table thead th {
+            position: static !important;
+            background-color: #374151 !important;
+            color: #ffffff !important;
+            border: 1px solid #3b82f6 !important;
+            text-align: center !important;
+            font-size: 10px !important;
+            padding: 6px 5px !important;
+        }
+        .report-table tbody td {
+            border: 1px solid #3b82f6 !important;
+            padding: 5px 6px !important;
+            color: #000000 !important;
+        }
+        .report-table tbody tr:nth-child(even) {
+            background-color: rgba(224, 242, 254, 0.45) !important;
+        }
+        .badge { border: none !important; color: #1e3a8a !important; padding: 0 !important; font-weight: bold !important; background: transparent !important; box-shadow: none !important; }
+        .print-ledger-header {
+            display: flex !important;
+            justify-content: space-between;
+            align-items: flex-start;
+            border-bottom: 2px solid #3b82f6;
+            padding-bottom: 10px;
+            margin-bottom: 12px;
+        }
+        .print-header-left {
+            width: 56%;
+            text-align: left;
+            color: #1e3a8a;
+        }
+        .print-badge {
+            display: inline-block;
+            background-color: #3b82f6 !important;
+            color: #ffffff !important;
+            font-weight: 800;
+            font-size: 11px;
+            letter-spacing: 1.2px;
+            padding: 3px 12px;
+            border-radius: 2px;
+            text-transform: uppercase;
+            margin-bottom: 6px;
+        }
+        .print-customer-name {
+            font-size: 18px;
+            font-weight: 900;
+            color: #1e40af !important;
+            text-transform: uppercase;
+            margin: 2px 0 4px 0;
+        }
+        .print-header-meta {
+            font-size: 10px;
+            color: #1e3a8a !important;
+            line-height: 1.45;
+        }
+        .print-header-right {
+            width: 42%;
+            text-align: right;
+            color: #1e3a8a;
+        }
+        .print-header-right img {
+            max-height: 55px;
+            width: auto;
+            object-fit: contain;
+            margin-bottom: 4px;
+        }
+        .print-company-info {
+            font-size: 9px;
+            line-height: 1.4;
+            color: #1e3a8a !important;
+        }
         #ledgerHeader, .summary-pill-bar, .card:not(.d-print-block) { display: none !important; box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
     }
 </style>
@@ -179,7 +238,7 @@
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-2 pb-2 border-bottom">
                     <div class="d-flex align-items-center me-3">
                         <span class="fw-bold text-dark fs-6 text-nowrap" style="letter-spacing: -0.2px;">
-                            <i class="fas fa-list-ul text-info me-2"></i>Customer Detailed Ledger
+                            <i class="fas fa-list-ul text-primary me-2"></i>Customer Detailed Ledger
                         </span>
                     </div>
 
@@ -255,7 +314,7 @@
                 <div class="row g-2">
                     <div class="col-12 d-flex justify-content-between align-items-center mb-1">
                         <span class="fw-bold text-dark fs-6">
-                            <i class="fas fa-list-ul text-info me-2"></i>Detailed Ledger
+                            <i class="fas fa-list-ul text-primary me-2"></i>Detailed Ledger
                         </span>
                         <a href="{{ route('report.customer.ledger') }}" class="btn btn-outline-dark btn-sm fw-bold" style="font-size: 11px;">
                             <i class="fas fa-arrow-left me-1"></i> Back
@@ -342,9 +401,9 @@
                     <div class="stat-label text-success">Total Credit (Cr / Recv)</div>
                     <div class="stat-val text-success" id="pillTotalCredit">Rs 0.00</div>
                 </div>
-                <div class="stat-pill" style="background: #f0f9ff; border-color: #bae6fd;">
-                    <div class="stat-label text-info">Overall Closing Balance</div>
-                    <div class="stat-val text-primary" id="pillClosingBalance">Rs 0.00</div>
+                <div class="stat-pill" style="background: #e0f2fe; border-color: #3b82f6;">
+                    <div class="stat-label" style="color: #1e40af;">Overall Closing Balance</div>
+                    <div class="stat-val" style="color: #1e3a8a;" id="pillClosingBalance">Rs 0.00</div>
                 </div>
             </div>
         </div>
@@ -385,28 +444,36 @@
 
     <div id="ledgerBox" style="display:none;">
 
-        {{-- Customer Header Card --}}
+        {{-- Screen Customer + Logo Header --}}
         <div class="card border-0 shadow-sm mb-2 rounded-3 bg-white no-print">
             <div class="card-body p-3 d-flex justify-content-between align-items-center flex-wrap gap-2" id="ledgerHeader">
             </div>
         </div>
 
-        {{-- PRINT HEADER --}}
-        <div class="print-header d-none d-print-block">
-            <h2 id="printCustomerNameTitle">CUSTOMER NAME</h2>
-            <p>{{ \App\Models\Setting::get('company_address', 'Hanif Garden Dry Port Road Near Soha Mall Faisalabad') }}<br>Tel: +92 3216293333 | +92 300 7995500</p>
-            <h4>DETAILED CUSTOMER LEDGER</h4>
-        </div>
-
-        <div class="print-meta-info d-none d-print-flex">
-            <div>
-                Customer: <span id="printCustomerNameSubtitle" style="text-transform: uppercase;">ALL CUSTOMERS</span><br>
-                <span id="printPeriodSubtitle">Period: -</span>
+        {{-- PRINT HEADER (Left: Customer Name & Heading | Right: Company Logo & Details) --}}
+        <div class="print-ledger-header d-none d-print-flex">
+            <div class="print-header-left">
+                <div class="print-badge">DETAILED CUSTOMER LEDGER</div>
+                <div class="print-customer-name" id="printCustomerNameTitle">ALL CUSTOMERS</div>
+                <div class="print-header-meta">
+                    <span id="printCustomerDetailsLine"></span>
+                    <span id="printPeriodSubtitle">Period: -</span> &nbsp;|&nbsp; Currency: <strong>PKR</strong><br>
+                    <strong id="printTotalDue">Overall Balance: PKR 0.00</strong>
+                </div>
             </div>
-            <div class="text-end" style="text-align: right;">
-                Printed: {{ date('d-M-Y') }}<br>
-                Currency: PKR<br>
-                <span id="printTotalDue">Overall Balance: PKR 0.00</span>
+            <div class="print-header-right">
+                @if(!empty($companyLogo) && file_exists(public_path($companyLogo)))
+                    <img src="{{ asset($companyLogo) }}" alt="Company Logo">
+                @else
+                    <div style="font-size: 18px; font-weight: 900; color: #1e40af;">{{ \App\Models\Setting::get('company_name', 'VAHLA MILL STORE') }}</div>
+                @endif
+                <div class="print-company-info">
+                    <div>{{ \App\Models\Setting::get('company_address', 'SHOP NO. 91/1, OPP: FG GIRLS HIGH SCHOOL, SADDAR BAZAR HYDERABAD SINDH') }}</div>
+                    <div>{{ \App\Models\Setting::get('company_phone', '+92-022-2781224 / 0300-3077299') }}</div>
+                    @if(\App\Models\Setting::get('company_ntn'))
+                        <div><strong>NTN:</strong> {{ \App\Models\Setting::get('company_ntn') }}</div>
+                    @endif
+                </div>
             </div>
         </div>
 
@@ -419,8 +486,8 @@
                             <tr>
                                 <th style="width: 10%;">Date</th>
                                 <th style="width: 11%;">Ref / Invoice</th>
-                                <th style="width: 14%;" class="custColHeader">Customer</th>
-                                <th>Material / Product &amp; Particulars</th>
+                                <th style="width: 15%;" class="custColHeader">Customer</th>
+                                <th>Products / Particulars</th>
                                 <th style="width: 11%;" class="text-end">Debit (Dr)</th>
                                 <th style="width: 11%;" class="text-end">Credit (Cr)</th>
                                 <th style="width: 13%;" class="text-end">Overall Balance</th>
@@ -448,6 +515,7 @@
 
         let allCustomers = $('.customerSelect option').clone();
         let activeCustomerName = 'All Customers';
+        let companyLogoUrl = "{{ !empty($companyLogo) ? asset($companyLogo) : '' }}";
 
         function escapeHtml(text) {
             if (text === null || text === undefined) return '';
@@ -555,80 +623,23 @@
             setTimeout(() => { document.title = origTitle; }, 1000);
         });
 
-        function buildItemsHtmlDesktop(t) {
-            let baseDesc = escapeHtml(t.description || '');
-            let items = Array.isArray(t.items) ? t.items : [];
-            let html = `<div class="fw-semibold text-dark">${baseDesc}</div>`;
+        function buildProductPointsHtml(t) {
+            let names = Array.isArray(t.product_names) ? t.product_names : [];
+            if (names.length === 0 && Array.isArray(t.items) && t.items.length > 0) {
+                names = t.items.map(it => it.product_name_only || it.name).filter(Boolean);
+            }
 
-            if (items.length > 0) {
-                let isReturn = t.entry_kind === 'sale_return';
-                html += `
-                    <table class="detail-items-table">
-                        <thead>
-                            <tr>
-                                <th style="width: 5%; text-align:center;">#</th>
-                                <th>${isReturn ? 'Returned Material / Product' : 'Material / Product'}</th>
-                                <th style="width: 14%; text-align:center;">Qty</th>
-                                <th style="width: 15%; text-align:right;">Rate</th>
-                                <th style="width: 12%; text-align:right;">Disc</th>
-                                <th style="width: 16%; text-align:right;">Amount</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                `;
-                items.forEach((it, idx) => {
-                    html += `
-                        <tr>
-                            <td class="text-center">${idx + 1}</td>
-                            <td class="fw-semibold">${escapeHtml(it.name)}</td>
-                            <td class="text-center text-nowrap">${escapeHtml(it.qty)} ${escapeHtml(it.unit)}</td>
-                            <td class="text-end text-nowrap">Rs ${formatMoney(it.rate)}</td>
-                            <td class="text-end text-nowrap">${it.discount > 0 ? 'Rs ' + formatMoney(it.discount) : '-'}</td>
-                            <td class="text-end fw-bold text-nowrap">Rs ${formatMoney(it.total)}</td>
-                        </tr>
-                    `;
+            let titleText = t.description || '';
+            let html = `<div class="fw-semibold" style="color:#1e3a8a;">${escapeHtml(titleText)}</div>`;
+
+            if (names.length > 0) {
+                html += `<ul class="product-bullets">`;
+                names.forEach((pName) => {
+                    html += `<li>${escapeHtml(pName)}</li>`;
                 });
-                html += `</tbody></table>`;
+                html += `</ul>`;
             }
 
-            if (t.sale_meta) {
-                let tags = [];
-                if (t.sale_meta.sale_time) tags.push(`Time: ${escapeHtml(t.sale_meta.sale_time)}`);
-                if (t.sale_meta.reference) tags.push(`Ref: ${escapeHtml(t.sale_meta.reference)}`);
-                if (t.sale_meta.extra_discount > 0) tags.push(`Extra Disc: -Rs ${formatMoney(t.sale_meta.extra_discount)}`);
-                if (t.sale_meta.shipping_charges > 0) tags.push(`Shipping: +Rs ${formatMoney(t.sale_meta.shipping_charges)}`);
-                if (t.sale_meta.cutting_charges > 0) tags.push(`Cutting: +Rs ${formatMoney(t.sale_meta.cutting_charges)}`);
-                if (t.sale_meta.cash_paid > 0) tags.push(`Cash Paid at Sale: Rs ${formatMoney(t.sale_meta.cash_paid)}`);
-                if (t.sale_meta.advance_adjusted > 0) tags.push(`Advance Adjusted: Rs ${formatMoney(t.sale_meta.advance_adjusted)}`);
-
-                if (tags.length > 0) {
-                    html += `<div class="detail-meta-tags">` + tags.map(tg => `<span class="detail-meta-tag">${tg}</span>`).join('') + `</div>`;
-                }
-            }
-
-            return html;
-        }
-
-        function buildItemsHtmlMobile(t) {
-            let items = Array.isArray(t.items) ? t.items : [];
-            if (items.length === 0) return '';
-
-            let html = `<div class="mt-2 pt-2 border-top">`;
-            items.forEach((it, idx) => {
-                html += `
-                    <div class="d-flex justify-content-between align-items-start py-1 border-bottom" style="font-size: 11px;">
-                        <div class="pe-2">
-                            <span class="fw-bold text-dark">${idx + 1}. ${escapeHtml(it.name)}</span>
-                            <div class="text-muted" style="font-size: 10px;">
-                                ${escapeHtml(it.qty)} ${escapeHtml(it.unit)} @ Rs ${formatMoney(it.rate)}
-                                ${it.discount > 0 ? ' | Disc: Rs ' + formatMoney(it.discount) : ''}
-                            </div>
-                        </div>
-                        <strong class="text-dark text-nowrap">Rs ${formatMoney(it.total)}</strong>
-                    </div>
-                `;
-            });
-            html += `</div>`;
             return html;
         }
 
@@ -661,16 +672,21 @@
                 if (res.customer && res.customer.mobile) contactParts.push('Mobile: ' + escapeHtml(res.customer.mobile));
                 if (res.customer && res.customer.address) contactParts.push('Address: ' + escapeHtml(res.customer.address));
 
+                let rightLogoHtml = companyLogoUrl
+                    ? `<img src="${companyLogoUrl}" alt="Company Logo" style="max-height: 44px; width: auto; object-fit: contain;">`
+                    : `<span class="badge p-2 shadow-sm font-monospace" style="background:#3b82f6; color:#fff;">Detailed Customer Ledger</span>`;
+
                 $("#ledgerHeader").html(`
                     <div>
-                        <h5 class="fw-bold text-dark mb-1"><i class="fas fa-user-circle text-primary me-1"></i> ${escapeHtml(activeCustomerName)}</h5>
-                        <div class="small text-muted">
+                        <span class="badge mb-1 font-monospace" style="background:#3b82f6; color:#fff;">Detailed Customer Ledger</span>
+                        <h5 class="fw-bold mb-1" style="color:#1e40af;"><i class="fas fa-user-circle me-1"></i> ${escapeHtml(activeCustomerName)}</h5>
+                        <div class="small" style="color:#1e3a8a;">
                             Period: <strong>${displayStart}</strong> to <strong>${displayEnd}</strong>
                             ${contactParts.length > 0 ? ' &nbsp;|&nbsp; ' + contactParts.join(' &nbsp;|&nbsp; ') : ''}
                         </div>
                     </div>
                     <div class="text-end">
-                        <span class="badge bg-info text-dark p-2 shadow-sm font-monospace">Detailed Ledger (Item-Wise)</span>
+                        ${rightLogoHtml}
                     </div>
                 `);
 
@@ -682,11 +698,11 @@
 
                 let custTitleUpper = (!res.customer || res.is_all_customers) ? 'ALL CUSTOMERS' : res.customer.customer_name;
                 $("#printCustomerNameTitle").text(custTitleUpper);
-                $("#printCustomerNameSubtitle").text(custTitleUpper);
+                $("#printCustomerDetailsLine").html(contactParts.length > 0 ? contactParts.join(' | ') + '<br>' : '');
                 $("#printPeriodSubtitle").text(`Period: ${displayStart} to ${displayEnd}`);
 
                 let html = `
-                    <tr class="bg-light fw-bold">
+                    <tr class="fw-bold" style="background-color: #e0f2fe;">
                         <td class="text-center">-</td>
                         <td class="text-center">-</td>
                         <td class="text-center">-</td>
@@ -698,7 +714,7 @@
                 `;
 
                 let mobHtml = `
-                    <div class="mob-card p-2 mb-2 bg-light">
+                    <div class="mob-card p-2 mb-2" style="background-color: #e0f2fe;">
                         <div class="d-flex justify-content-between align-items-center">
                             <strong class="text-dark" style="font-size: 12.5px;">Opening Balance (B/F)</strong>
                             <strong class="text-dark" style="font-size: 13px;">Rs ${formatMoney(lastBalance)}</strong>
@@ -724,8 +740,8 @@
                         <tr>
                             <td class="text-center small text-nowrap">${escapeHtml(t.date)}${timeLine}</td>
                             <td class="text-center"><span class="badge bg-light text-primary border font-monospace">${escapeHtml(t.invoice || '-')}</span></td>
-                            <td class="fw-bold text-dark">${escapeHtml(rowCustName)}</td>
-                            <td class="text-start">${buildItemsHtmlDesktop(t)}</td>
+                            <td class="fw-bold" style="color:#1e3a8a;">${escapeHtml(rowCustName)}</td>
+                            <td class="text-start">${buildProductPointsHtml(t)}</td>
                             <td class="text-end text-danger fw-semibold text-nowrap">${debit > 0 ? 'Rs ' + formatMoney(debit) : '-'}</td>
                             <td class="text-end text-success fw-semibold text-nowrap">${credit > 0 ? 'Rs ' + formatMoney(credit) : '-'}</td>
                             <td class="text-end fw-bold text-nowrap ${balClass}">
@@ -742,10 +758,9 @@
                                 <small class="text-muted" style="font-size: 10.5px;">${escapeHtml(t.date)}${(t.sale_meta && t.sale_meta.sale_time) ? ' ' + escapeHtml(t.sale_meta.sale_time) : ''}</small>
                             </div>
                             <div class="mb-1">
-                                <strong class="text-dark d-block" style="font-size: 12.5px;">${escapeHtml(rowCustName)}</strong>
-                                <small class="text-muted d-block" style="font-size: 11px;">${escapeHtml(t.description)}</small>
+                                <strong class="d-block" style="font-size: 12.5px; color:#1e3a8a;">${escapeHtml(rowCustName)}</strong>
+                                <div class="mt-1">${buildProductPointsHtml(t)}</div>
                             </div>
-                            ${buildItemsHtmlMobile(t)}
                             <div class="border-top pt-2 mt-2">
                                 <div class="row g-1 text-center" style="font-size: 11px;">
                                     <div class="col-4 border-end">
@@ -767,8 +782,8 @@
                 });
 
                 html += `
-                    <tr class="fw-bold bg-light">
-                        <td colspan="4" class="text-end text-dark">Overall Totals &amp; Closing Balance:</td>
+                    <tr class="fw-bold" style="background-color: #e0f2fe;">
+                        <td colspan="4" class="text-end" style="color:#1e3a8a;">Overall Totals &amp; Closing Balance:</td>
                         <td class="text-end text-danger text-nowrap">Rs ${formatMoney(totalDebit)}</td>
                         <td class="text-end text-success text-nowrap">Rs ${formatMoney(totalCredit)}</td>
                         <td class="text-end text-nowrap ${lastBalance >= 0 ? 'balance-positive' : 'balance-negative'}">Rs ${formatMoney(Math.abs(lastBalance))} ${lastBalance >= 0 ? 'Dr' : 'Cr'}</td>

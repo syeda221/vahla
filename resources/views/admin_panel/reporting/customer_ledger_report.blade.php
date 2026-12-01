@@ -76,7 +76,7 @@
         max-height: calc(100vh - 250px);
         min-height: 380px;
         overflow-y: auto;
-        border: 1px solid #cbd5e1;
+        border: 1px solid #3b82f6;
         border-radius: 8px;
         background: #ffffff;
     }
@@ -88,13 +88,16 @@
         position: sticky;
         top: 0;
         z-index: 10;
-        background-color: #1e293b !important;
+        background-color: #374151 !important;
         color: #ffffff !important;
         font-size: .75rem;
         font-weight: 700;
         padding: 9px 10px;
-        border-bottom: 2px solid #334155;
+        border-bottom: 2px solid #3b82f6;
         white-space: nowrap;
+    }
+    .report-table tbody tr:nth-child(even) td {
+        background-color: rgba(224, 242, 254, 0.45);
     }
 
     .balance-positive {
@@ -108,7 +111,14 @@
 
     @media print {
         @page { size: A4 portrait; margin: 0; } /* Set margin to 0 to remove browser headers/footers */
-        body { background: #ffffff !important; font-size: 11px; color: #000; padding: 15mm 10mm !important; }
+        body {
+            background: #ffffff !important;
+            font-size: 11px;
+            color: #1e3a8a !important;
+            padding: 12mm 10mm !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+        }
         .no-print, header, .sidebar, .navbar, .rt_nav_header, footer, .sale-report-container > .card.no-print { display: none !important; }
         .app-page-body { padding-top: 0 !important; margin-top: 0 !important; }
         .sale-report-container { padding: 0 !important; background: #fff !important; min-height: auto !important; margin-top: 0 !important; }
@@ -119,22 +129,80 @@
         
         /* Table Styling for Print */
         .sale-table-wrap { height: auto !important; max-height: none !important; overflow: visible !important; border: none !important; }
-        .report-table { width: 100% !important; border-collapse: collapse !important; border: 1px solid #000 !important; margin-bottom: 20px !important; }
-        .report-table th, .report-table td { border: 1px solid #000 !important; padding: 6px !important; color: #000 !important; background: transparent !important; }
-        .report-table thead th { position: static !important; background-color: #fff !important; color: #000 !important; border-bottom: 2px solid #000 !important; text-align: center !important; font-size: 12px !important; text-transform: uppercase; }
+        .report-table { width: 100% !important; border-collapse: collapse !important; border: 1.5px solid #3b82f6 !important; margin-bottom: 16px !important; }
+        .report-table th, .report-table td { border: 1px solid #93c5fd !important; padding: 6px !important; color: #1e3a8a !important; }
+        .report-table tbody tr:nth-child(even) td { background-color: rgba(224, 242, 254, 0.45) !important; }
+        .report-table thead th {
+            position: static !important;
+            background-color: #374151 !important;
+            color: #ffffff !important;
+            border-color: #4b5563 !important;
+            border-bottom: 2px solid #3b82f6 !important;
+            text-align: center !important;
+            font-size: 11px !important;
+            text-transform: uppercase;
+        }
         
-        /* Clean up texts and badges */
-        .badge { border: none !important; color: #000 !important; padding: 0 !important; font-weight: normal !important; background: transparent !important; box-shadow: none !important; }
-        .text-primary, .text-danger, .text-success, .text-dark, .text-muted { color: #000 !important; }
+        /* Keep accent colors cleanly */
+        .badge { border: none !important; padding: 0 !important; font-weight: 700 !important; background: transparent !important; box-shadow: none !important; color: #1e3a8a !important; }
+        .text-primary { color: #1e40af !important; }
+        .text-success, .balance-positive { color: #15803d !important; font-weight: bold !important; }
+        .text-danger, .balance-negative { color: #b91c1c !important; font-weight: bold !important; }
+        .text-dark { color: #1e3a8a !important; }
+        .text-muted { color: #475569 !important; }
         
-        /* Print Header */
-        .print-header { display: block !important; text-align: center; margin-bottom: 15px; }
-        .print-header h2 { font-weight: 900; margin: 0; font-size: 22px; text-transform: uppercase; }
-        .print-header h4 { font-weight: 800; margin: 8px 0; font-size: 16px; text-transform: uppercase; letter-spacing: 1px; }
-        .print-header p { margin: 2px 0; font-size: 11px; }
-        
-        /* Print Meta Info */
-        .print-meta-info { display: flex !important; justify-content: space-between; margin-bottom: 10px; font-weight: bold; font-size: 12px; }
+        /* Invoice-Style Print Header: Left = Heading & Customer, Right = Logo & Company */
+        .print-ledger-header {
+            display: flex !important;
+            justify-content: space-between !important;
+            align-items: flex-start !important;
+            border-bottom: 2px solid #3b82f6 !important;
+            padding-bottom: 10px !important;
+            margin-bottom: 12px !important;
+        }
+        .print-ledger-left { text-align: left !important; max-width: 58%; }
+        .print-ledger-badge {
+            display: inline-block;
+            background-color: #3b82f6 !important;
+            color: #ffffff !important;
+            font-weight: 800;
+            font-size: 11px;
+            letter-spacing: 0.8px;
+            padding: 4px 12px;
+            border-radius: 999px;
+            text-transform: uppercase;
+            margin-bottom: 6px;
+        }
+        .print-ledger-left h2 {
+            font-weight: 800;
+            margin: 2px 0 4px 0;
+            font-size: 20px;
+            color: #1e40af !important;
+            text-transform: uppercase;
+        }
+        .print-ledger-meta {
+            font-size: 11px;
+            color: #1e3a8a !important;
+            line-height: 1.5;
+        }
+        .print-ledger-right { text-align: right !important; max-width: 40%; }
+        .print-ledger-right img {
+            max-height: 58px;
+            max-width: 190px;
+            object-fit: contain;
+            margin-bottom: 4px;
+        }
+        .print-company-name {
+            font-weight: 800;
+            font-size: 13px;
+            color: #1e40af !important;
+            text-transform: uppercase;
+        }
+        .print-company-sub {
+            font-size: 10px;
+            color: #334155 !important;
+            line-height: 1.4;
+        }
         
         /* Hide unwanted UI elements during print */
         #ledgerHeader, .summary-pill-bar, .card:not(.d-print-block) { display: none !important; box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
@@ -387,22 +455,30 @@
             </div>
         </div>
 
-        {{-- PRINT ONLY HEADER --}}
-        <div class="print-header d-none d-print-block">
-            <h2 id="printCustomerNameTitle">CUSTOMER NAME</h2>
-            <p>Hanif Garden Dry Port Road Near Soha Mall Faisalabad<br>Tel: +92 3216293333 | +92 300 7995500 | Web: vahlamanagement.com</p>
-            <h4>CUSTOMER LEDGER</h4>
-        </div>
-        
-        <div class="print-meta-info d-none d-print-flex">
-            <div>
-                Account No: - <br>
-                <span id="printCustomerNameSubtitle" style="text-transform: uppercase;">ALL CUSTOMERS</span>
+        {{-- PRINT ONLY HEADER (Left: Heading & Customer Name | Right: Company Logo & Details) --}}
+        <div class="print-ledger-header d-none d-print-flex">
+            <div class="print-ledger-left">
+                <div class="print-ledger-badge">CUSTOMER LEDGER</div>
+                <h2 id="printCustomerNameTitle">ALL CUSTOMERS</h2>
+                <div class="print-ledger-meta">
+                    <div><span id="printCustomerNameSubtitle" style="text-transform: uppercase; font-weight: 700;">ALL CUSTOMERS</span></div>
+                    <div>Date: {{ date('d-M-Y') }} &nbsp;|&nbsp; Currency: <strong>PKR</strong></div>
+                    <div><strong id="printTotalDue">Total Due: PKR 0.00</strong></div>
+                </div>
             </div>
-            <div class="text-end" style="text-align: right;">
-                Date: {{ date('d-M') }}<br>
-                Currency: PKR<br>
-                <span id="printTotalDue">Total Due: PKR 0.00</span>
+            <div class="print-ledger-right">
+                @if(!empty($companyLogo) && file_exists(public_path($companyLogo)))
+                    <img src="{{ asset($companyLogo) }}" alt="Company Logo">
+                @else
+                    <div class="print-company-name">{{ \App\Models\Setting::get('company_name', 'VAHLA MILL STORE') }}</div>
+                @endif
+                <div class="print-company-sub">
+                    <div>{{ \App\Models\Setting::get('company_address', 'SHOP NO. 91/1, OPP: FG GIRLS HIGH SCHOOL, SADDAR BAZAR HYDERABAD SINDH') }}</div>
+                    <div>{{ \App\Models\Setting::get('company_phone', '+92-022-2781224 / 0300-3077299') }}</div>
+                    @if(\App\Models\Setting::get('company_ntn'))
+                        <div><strong>NTN:</strong> {{ \App\Models\Setting::get('company_ntn') }}</div>
+                    @endif
+                </div>
             </div>
         </div>
 
@@ -446,6 +522,7 @@
 
             let allCustomers = $('.customerSelect option').clone();
             let activeCustomerName = 'All Customers';
+            const companyLogoUrl = @json(!empty($companyLogo) ? asset($companyLogo) : '');
 
             function getExportTitle() {
                 let cid = $(".customerSelect").val();
@@ -608,14 +685,20 @@
                     activeCustomerName = (res.customer && res.customer.customer_name) ? res.customer.customer_name : 'All Customers';
                     document.title = getExportTitle();
 
-                    // Build Header
+                    // Build Header (Left: Heading & Customer | Right: Company Logo)
+                    let safeCustName = $('<span>').text(res.customer.customer_name || 'All Customers').html();
+                    let rightLogoHtml = companyLogoUrl
+                        ? `<img src="${companyLogoUrl}" alt="Company Logo" style="max-height: 44px; width: auto; object-fit: contain;">`
+                        : `<span class="badge p-2 shadow-sm font-monospace" style="background:#3b82f6; color:#fff;">Statement of Account</span>`;
+
                     $("#ledgerHeader").html(`
                         <div>
-                            <h6 class="fw-bold text-dark mb-0">${res.customer.customer_name}</h6>
-                            <small class="text-muted">Period: <strong>${displayStart}</strong> to <strong>${displayEnd}</strong></small>
+                            <span class="badge mb-1 font-monospace" style="background:#3b82f6; color:#fff;">Statement of Account</span>
+                            <h5 class="fw-bold mb-1" style="color:#1e40af;">${safeCustName}</h5>
+                            <small style="color:#1e3a8a;">Period: <strong>${displayStart}</strong> to <strong>${displayEnd}</strong></small>
                         </div>
-                        <div>
-                             <span class="badge bg-primary text-white p-2 shadow-sm font-monospace">Statement of Account</span>
+                        <div class="text-end">
+                            ${rightLogoHtml}
                         </div>
                     `);
 
@@ -630,7 +713,7 @@
                     // Populate Print Header
                     let custNameTitle = res.customer.customer_name === 'all' || !res.customer.customer_name ? 'ALL CUSTOMERS' : res.customer.customer_name;
                     $("#printCustomerNameTitle").text(custNameTitle);
-                    $("#printCustomerNameSubtitle").text(custNameTitle);
+                    $("#printCustomerNameSubtitle").text('Period: ' + displayStart + ' to ' + displayEnd);
 
                     // Desktop Opening Row
                     let html = `
