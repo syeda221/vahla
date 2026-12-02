@@ -193,10 +193,6 @@
                                         $cId = $dc->customer_id ?? ($dc->sale->customer_id ?? '');
                                         $soNo = $dc->sale ? ($dc->sale->invoice_no ?: 'SO-' . $dc->sale->id) : '';
                                         $isInvoiced = $dc->is_invoiced || !empty($dc->invoice_id) || ($dc->sale && $dc->sale->sale_type === 'direct_sale');
-                                        $hasLiveInvoice = $dc->invoice
-                                            || ($dc->sale && !in_array($dc->sale->sale_type, ['sales_order', 'quotation']))
-                                            || ($dc->sale && $dc->sale->sale_type === 'sales_order' && $dc->sale->sale_status === 'posted' && (empty($dc->invoice_id) || (int)$dc->invoice_id === (int)$dc->sale_id));
-                                        $isOrphanedInvoiced = $isInvoiced && !$hasLiveInvoice;
                                         $isHighlighted = (request('highlight_dc') == $dc->id) || (request('sale_id') && $dc->sale_id == request('sale_id') && !$isInvoiced);
                                         $dcRef = $dc->reference_no ?? ($dc->sale?->reference ?? '');
                                         $isSingleDirectDcInvoice = $isInvoiced
@@ -269,16 +265,6 @@
                                                         <i class="fas fa-trash-alt"></i> Delete
                                                     </button>
                                                     @endcan
-                                                @elseif($isOrphanedInvoiced)
-                                                    @canany(['direct_dc.consolidate', 'delivery_challans.generate_invoice', 'direct_dc.edit'])
-                                                    <button type="button" class="btn btn-sm btn-outline-warning text-dark rounded-pill px-3 shadow-sm btn-uninvoice-dc" data-id="{{ $dc->id }}" data-no="{{ $dc->dc_number }}" data-url="{{ route('direct-dc.uninvoice', $dc->id) }}" title="Linked invoice was deleted — click to revert this DC to Un-invoiced">
-                                                        <i class="fas fa-unlock"></i> Un-invoice
-                                                    </button>
-                                                    @else
-                                                    <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 shadow-sm btn-invoiced-alert" title="Already Invoiced">
-                                                        <i class="fas fa-lock"></i> Invoiced
-                                                    </button>
-                                                    @endcanany
                                                 @else
                                                     <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 shadow-sm btn-invoiced-alert" title="Already Invoiced">
                                                         <i class="fas fa-lock"></i> Invoiced
@@ -490,67 +476,6 @@ $(document).ready(function() {
             icon: "warning",
             confirmButtonColor: "#3085d6",
             confirmButtonText: "OK"
-        });
-    });
-
-    // Un-invoice Orphaned DC Handler
-    $(document).on('click', '.btn-uninvoice-dc', function(e) {
-        e.preventDefault();
-        let url = $(this).data('url');
-        let dcNo = $(this).data('no') || 'Delivery Challan';
-
-        Swal.fire({
-            title: "Un-invoice " + dcNo + "?",
-            text: "Is DC ki linked invoice delete ho chuki hai. Kya aap isay wapas Un-invoiced karna chahti hain? (Note: agar purani invoice delete hone par stock add ho gaya tha to warehouse stock verify kar lein.)",
-            icon: "question",
-            showCancelButton: true,
-            confirmButtonColor: "#f59e0b",
-            cancelButtonColor: "#6c757d",
-            confirmButtonText: "Yes, Un-invoice DC!",
-            cancelButtonText: "Cancel"
-        }).then((result) => {
-            if (result.isConfirmed) {
-                Swal.fire({
-                    title: 'Processing...',
-                    text: 'Reverting Delivery Challan to Un-invoiced...',
-                    allowOutsideClick: false,
-                    didOpen: () => {
-                        Swal.showLoading();
-                    }
-                });
-
-                $.ajax({
-                    url: url,
-                    type: 'POST',
-                    data: {
-                        _token: '{{ csrf_token() }}'
-                    },
-                    success: function(response) {
-                        Swal.fire({
-                            title: 'Un-invoiced!',
-                            text: response.message || (dcNo + ' is now un-invoiced.'),
-                            icon: 'success',
-                            timer: 1800,
-                            showConfirmButton: true
-                        }).then(() => {
-                            window.location.reload();
-                        });
-                    },
-                    error: function(xhr) {
-                        let errMsg = 'Error un-invoicing Delivery Challan.';
-                        if (xhr.responseJSON && xhr.responseJSON.message) {
-                            errMsg = xhr.responseJSON.message;
-                        }
-                        Swal.fire({
-                            title: 'Cannot Un-invoice!',
-                            text: errMsg,
-                            icon: 'error',
-                            confirmButtonColor: '#3085d6',
-                            confirmButtonText: 'OK'
-                        });
-                    }
-                });
-            }
         });
     });
 
