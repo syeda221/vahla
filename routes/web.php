@@ -219,6 +219,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/direct-dc/store', [App\Http\Controllers\DirectDCController::class, 'store'])->middleware('permission:direct_dc.create')->name('direct-dc.store');
     Route::get('/direct-dc/{id}/edit', [App\Http\Controllers\DirectDCController::class, 'edit'])->middleware('permission:direct_dc.edit')->name('direct-dc.edit');
     Route::post('/direct-dc/{id}/update', [App\Http\Controllers\DirectDCController::class, 'update'])->middleware('permission:direct_dc.edit')->name('direct-dc.update');
+    Route::post('/direct-dc/{id}/uninvoice', [App\Http\Controllers\DirectDCController::class, 'uninvoice'])->middleware('permission:direct_dc.consolidate|delivery_challans.generate_invoice|direct_dc.edit')->name('direct-dc.uninvoice');
     Route::delete('/direct-dc/{id}', [App\Http\Controllers\DirectDCController::class, 'destroy'])->middleware('permission:direct_dc.delete')->name('direct-dc.destroy');
     Route::get('/direct-dc-consolidate', [App\Http\Controllers\DirectDCController::class, 'consolidateIndex'])->middleware('permission:direct_dc.consolidate')->name('direct-dc.consolidate');
     Route::get('/direct-dc/api/fetch-dcs/{customer_id}', [App\Http\Controllers\DirectDCController::class, 'fetchCustomerDCs'])->middleware('permission:direct_dc.view');

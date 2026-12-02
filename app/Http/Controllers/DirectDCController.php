@@ -98,7 +98,7 @@ class DirectDCController extends Controller
     }
     public function index(Request $request)
     {
-        $query = DeliveryChallan::with(['customer', 'items.product', 'sale.customer_relation', 'sale.items.product', 'sale.deliveryChallans']);
+        $query = DeliveryChallan::with(['customer', 'items.product', 'sale.customer_relation', 'sale.items.product', 'sale.deliveryChallans', 'invoice']);
 
         // Filter by Reference Number / Order Number
         $ref = trim($request->input('reference') ?? $request->input('ref_no') ?? '');
@@ -1361,6 +1361,71 @@ class DirectDCController extends Controller
 
         if (!empty($movements)) {
             DB::table('stock_movements')->insert($movements);
+        }
+    }
+
+    /**
+     * Revert an orphaned invoiced Delivery Challan (whose linked invoice was deleted) back to un-invoiced.
+     */
+    public function uninvoice($id)
+    {
+        if (auth()->check() && !auth()->user()->can('direct_dc.consolidate') && !auth()->user()->can('delivery_challans.generate_invoice') && !auth()->user()->can('direct_dc.edit')) {
+            $msg = 'Unauthorized: You do not have permission to un-invoice Delivery Challans.';
+            return request()->ajax() || request()->wantsJson()
+                ? response()->json(['success' => false, 'message' => $msg], 403)
+                : redirect()->back()->with('error', $msg);
+        }
+
+        $dc = DeliveryChallan::with(['sale', 'invoice'])->findOrFail($id);
+
+        $liveInvoice = null;
+        if ($dc->invoice) {
+            $liveInvoice = $dc->invoice;
+        } elseif ($dc->sale && $dc->sale->sale_type !== 'sales_order' && $dc->sale->sale_type !== 'quotation') {
+            $liveInvoice = $dc->sale;
+        } elseif ($dc->sale && $dc->sale->sale_type === 'sales_order' && $dc->sale->sale_status === 'posted' && (empty($dc->invoice_id) || (int) $dc->invoice_id === (int) $dc->sale_id)) {
+            $liveInvoice = $dc->sale;
+        }
+
+        if ($liveInvoice) {
+            $invLabel = $liveInvoice->invoice_no ?: ('#' . $liveInvoice->id);
+            $msg = "Cannot un-invoice {$dc->dc_number}! Linked Invoice ({$invLabel}) still exists. Pehle /sale se us invoice ko delete karein.";
+            return request()->ajax() || request()->wantsJson()
+                ? response()->json(['success' => false, 'message' => $msg], 422)
+                : redirect()->back()->with('error', $msg);
+        }
+
+        DB::beginTransaction();
+        try {
+            if ($dc->sale_id && (!$dc->sale || $dc->sale->sale_type !== 'sales_order')) {
+                $dc->sale_id = null;
+            }
+            $dc->is_invoiced = 0;
+            $dc->invoice_id = null;
+            $dc->save();
+
+            if ($dc->sale_id) {
+                $parentSo = Sale::find($dc->sale_id);
+                if ($parentSo && $parentSo->sale_type === 'sales_order') {
+                    if ($parentSo->sale_status === 'posted') {
+                        $parentSo->sale_status = 'booked';
+                        $parentSo->save();
+                    }
+                    $parentSo->recalculateDeliveryStatus();
+                }
+            }
+
+            DB::commit();
+            $msg = "DC {$dc->dc_number} successfully un-invoiced! Ab aap isay dubara consolidate / invoice kar sakte hain.";
+            return request()->ajax() || request()->wantsJson()
+                ? response()->json(['success' => true, 'message' => $msg])
+                : redirect()->back()->with('success', $msg);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            $msg = 'Failed to un-invoice DC: ' . $e->getMessage();
+            return request()->ajax() || request()->wantsJson()
+                ? response()->json(['success' => false, 'message' => $msg], 500)
+                : redirect()->back()->with('error', $msg);
         }
     }
 
