@@ -98,7 +98,7 @@ class DirectDCController extends Controller
     }
     public function index(Request $request)
     {
-        $query = DeliveryChallan::with(['customer', 'items.product', 'sale.customer_relation']);
+        $query = DeliveryChallan::with(['customer', 'items.product', 'sale.customer_relation', 'sale.items.product', 'sale.deliveryChallans']);
 
         // Filter by Reference Number / Order Number
         $ref = trim($request->input('reference') ?? $request->input('ref_no') ?? '');
@@ -703,7 +703,10 @@ class DirectDCController extends Controller
             ];
         }
 
-        return view('admin_panel.direct_dc.consolidate_preview', compact('dcs', 'customer', 'mergedItems', 'dcIds', 'customerId', 'seriesList'));
+        $mainStoreId = Warehouse::where('warehouse_name', 'like', '%Main Store%')->value('id') ?? 1;
+        $warehouses = Warehouse::orderByRaw("CASE WHEN id = {$mainStoreId} THEN 0 ELSE 1 END, is_shop DESC, id ASC")->get();
+
+        return view('admin_panel.direct_dc.consolidate_preview', compact('dcs', 'customer', 'mergedItems', 'dcIds', 'customerId', 'seriesList', 'warehouses', 'mainStoreId'));
     }
 
     public function consolidateIndex()
@@ -824,67 +827,32 @@ class DirectDCController extends Controller
             } else {
                 $sale->invoice_no = \App\Models\InvoiceSeries::generateNextNo($prefix);
             }
+
+            if (Sale::where('invoice_no', $sale->invoice_no)->exists()) {
+                throw new \Exception("Invoice Number '{$sale->invoice_no}' already exists. Please use a unique invoice number.");
+            }
             \App\Models\InvoiceSeries::incrementCounterForInvoice($sale->invoice_no);
-            
+
             // Collect items and aggregate totals
             $totalBillAmount = 0;
             $totalPieces = 0;
             $saleItemsData = [];
-            
-            $inputItems = $request->input('items');
-            
-            if ($inputItems && is_array($inputItems)) {
-                foreach ($inputItems as $mi) {
-                    $displayQty = (float)($mi['display_qty'] ?? 0);
-                    if ($displayQty <= 0) continue;
-                    
-                    $rate = (float)($mi['price'] ?? 0);
-                    $discountAmt = (float)($mi['discount_amount'] ?? 0);
-                    
-                    $lineTotal = round(($displayQty * $rate) - $discountAmt, 2);
-                    if ($lineTotal < 0) $lineTotal = 0;
-                    
-                    $product = \App\Models\Product::find($mi['product_id']);
-                    $sizeMode = $product ? $product->size_mode : ($mi['size_mode'] ?? 'by_size');
-                    $dispFactor = (float)($mi['disp_factor'] ?? 1);
-                    if ($dispFactor <= 0) $dispFactor = 1;
+            $newStockDeductions = [];
 
-                    // For by_kg / by_gm / by_meter / by_feet, qty in sale_items is stored in base unit (Kg / Meter / Feet)
-                    if ($product && in_array($sizeMode, ['by_kg', 'by_gm', 'by_meter', 'by_feet'])) {
-                        $storedQty = $displayQty / $dispFactor;
-                    } else {
-                        $storedQty = $displayQty;
-                    }
-                    
-                    $saleItemsData[] = [
-                        'product_id' => $mi['product_id'],
-                        'warehouse_id' => $mi['warehouse_id'] ?? 1,
-                        'color' => $mi['color'] ?? null,
-                        'description' => $mi['description'] ?? null,
-                        'product_name' => optional($product)->item_name ?? 'Product #' . $mi['product_id'],
-                        'qty' => $storedQty,
-                        'total_pieces' => $storedQty,
-                        'price' => $rate,
-                        'discount_amount' => $discountAmt,
-                        'discount_percent' => 0,
-                        'total' => $lineTotal,
-                        'delivered_qty' => $storedQty,
-                    ];
-                    
-                    $totalBillAmount += $lineTotal;
-                    $totalPieces += $displayQty;
-                }
-            } else {
-                // Fallback if JS/form failed
-                $itemsList = [];
+            $inputItems = $request->input('items');
+            if (!$inputItems || !is_array($inputItems)) {
+                $inputItems = [];
                 foreach ($dcs as $dc) {
                     foreach ($dc->items as $item) {
                         $itemData = $this->getItemDisplayData($item);
-                        $itemsList[] = [
+                        $inputItems[] = [
+                            'is_new' => 0,
+                            'dc_item_id' => $item->id,
                             'product_id' => $item->product_id,
                             'warehouse_id' => $item->warehouse_id,
                             'display_qty' => $itemData['display_qty'],
                             'price' => $itemData['rate'],
+                            'discount_amount' => 0,
                             'color' => $item->color,
                             'description' => $item->description,
                             'disp_factor' => $itemData['disp_factor'],
@@ -892,40 +860,83 @@ class DirectDCController extends Controller
                         ];
                     }
                 }
-                
-                foreach ($itemsList as $mi) {
-                    $displayQty = $mi['display_qty'];
-                    $rate = $mi['price'];
-                    $lineTotal = round($displayQty * $rate, 2);
-                    
-                    $product = \App\Models\Product::find($mi['product_id']);
-                    $sizeMode = $product ? $product->size_mode : $mi['size_mode'];
-                    $dispFactor = $mi['disp_factor'] > 0 ? $mi['disp_factor'] : 1;
+            }
 
-                    if ($product && in_array($sizeMode, ['by_kg', 'by_gm', 'by_meter', 'by_feet'])) {
-                        $storedQty = $displayQty / $dispFactor;
-                    } else {
-                        $storedQty = $displayQty;
-                    }
-                    
-                    $saleItemsData[] = [
-                        'product_id' => $mi['product_id'],
-                        'warehouse_id' => $mi['warehouse_id'],
-                        'color' => $mi['color'],
-                        'description' => $mi['description'] ?? null,
-                        'product_name' => optional($product)->item_name ?? 'Product #' . $mi['product_id'],
-                        'qty' => $storedQty,
-                        'total_pieces' => $storedQty,
-                        'price' => $rate,
-                        'discount_amount' => 0,
-                        'discount_percent' => 0,
-                        'total' => $lineTotal,
-                        'delivered_qty' => $storedQty,
-                    ];
-                    
-                    $totalBillAmount += $lineTotal;
-                    $totalPieces += $displayQty;
+            foreach ($inputItems as $mi) {
+                $isNewItem = !empty($mi['is_new']) && (string) $mi['is_new'] === '1';
+                $displayQty = max(0, (float) ($mi['display_qty'] ?? 0));
+                $looseQty = max(0, (float) ($mi['loose_qty'] ?? 0));
+                if ($displayQty <= 0 && (!$isNewItem || $looseQty <= 0)) {
+                    continue;
                 }
+
+                $rate = max(0, (float) ($mi['price'] ?? 0));
+
+                if ($isNewItem) {
+                    $resolved = $this->resolveNewConsolidationItem($mi, $displayQty, $looseQty, $rate);
+                    if (!$resolved) {
+                        continue;
+                    }
+                    $resolved['sale_item']['_is_new_for_dc'] = true;
+                    $resolved['sale_item']['_dc_display_qty'] = $resolved['dc_display_qty'];
+                    $saleItemsData[] = $resolved['sale_item'];
+                    $newStockDeductions[] = $resolved['stock_deduction'];
+                    $totalBillAmount += $resolved['sale_item']['total'];
+                    $totalPieces += $resolved['dc_display_qty'];
+                    continue;
+                }
+
+                $discountAmt = max(0, (float) ($mi['discount_amount'] ?? 0));
+                $lineGross = round($displayQty * $rate, 2);
+                $lineTotal = max(0, round($lineGross - $discountAmt, 2));
+                $discountPercent = $lineGross > 0 ? round((min($lineGross, $discountAmt) / $lineGross) * 100, 4) : 0;
+
+                if (empty($mi['product_id'])) {
+                    continue;
+                }
+
+                $product = Product::find($mi['product_id']);
+                $sizeMode = $product ? $product->size_mode : ($mi['size_mode'] ?? 'by_size');
+                $dispFactor = (float) ($mi['disp_factor'] ?? 1);
+                if ($dispFactor <= 0) {
+                    $dispFactor = 1;
+                }
+
+                // For by_kg / by_gm / by_meter / by_feet, qty in sale_items is stored in base unit (Kg / Meter / Feet)
+                if ($product && in_array($sizeMode, ['by_kg', 'by_gm', 'by_meter', 'by_feet'])) {
+                    $storedQty = $displayQty / $dispFactor;
+                } else {
+                    $storedQty = $displayQty;
+                }
+
+                $saleItemsData[] = [
+                    'product_id' => $mi['product_id'],
+                    'product_set_id' => null,
+                    'warehouse_id' => $mi['warehouse_id'] ?? 1,
+                    'warehouse_breakdown' => null,
+                    'brand_id' => optional($product)->brand_id,
+                    'unit_id' => optional($product)->unit_id,
+                    'size_mode' => $sizeMode,
+                    'color' => $mi['color'] ?? null,
+                    'description' => $mi['description'] ?? null,
+                    'product_name' => optional($product)->item_name ?? 'Product #' . $mi['product_id'],
+                    'qty' => $storedQty,
+                    'total_pieces' => $storedQty,
+                    'loose_pieces' => 0,
+                    'price' => $rate,
+                    'discount_amount' => $discountAmt,
+                    'discount_percent' => $discountPercent,
+                    'discount_type' => 'pkr',
+                    'total' => $lineTotal,
+                    'delivered_qty' => $storedQty,
+                ];
+
+                $totalBillAmount += $lineTotal;
+                $totalPieces += $displayQty;
+            }
+
+            if (empty($saleItemsData)) {
+                throw new \Exception('Cannot generate an invoice with zero valid items.');
             }
 
             $firstOriginalSaleId = $dcs->pluck('sale_id')->filter()->first();
@@ -946,13 +957,50 @@ class DirectDCController extends Controller
             $sale->change = 0;
             $sale->save();
 
-            \App\Models\InvoiceSeries::incrementCounterForInvoice($sale->invoice_no);
+            $targetDirectDc = !$hasSalesOrder ? $dcs->first() : null;
+            $hasDcBreakdownCol = $targetDirectDc ? self::hasWarehouseBreakdownColumn() : false;
 
-            // Create Sale Items
+            // Create Sale Items (assign non-fillable fields explicitly so snapshots persist)
             foreach ($saleItemsData as $si) {
+                $productName = $si['product_name'] ?? null;
+                $sizeModeVal = $si['size_mode'] ?? null;
+                $isNewForDc = !empty($si['_is_new_for_dc']);
+                $dcDisplayQty = (float) ($si['_dc_display_qty'] ?? ($si['qty'] ?? 0));
+                unset($si['product_name'], $si['size_mode'], $si['_is_new_for_dc'], $si['_dc_display_qty']);
+
                 $saleItem = new \App\Models\SaleItem($si);
                 $saleItem->sale_id = $sale->id;
+                $saleItem->product_name = $productName;
+                $saleItem->size_mode = $sizeModeVal;
                 $saleItem->save();
+
+                // Mirror newly added items onto the Direct DC so /direct-dc item count, product list, and DC print stay in sync
+                // (Skip for Sales Order DCs so SO delivery status and SO DC reporting are not distorted)
+                if ($targetDirectDc && $isNewForDc) {
+                    $dcItemData = [
+                        'delivery_challan_id' => $targetDirectDc->id,
+                        'sale_item_id' => $saleItem->id,
+                        'product_id' => $saleItem->product_id,
+                        'description' => $saleItem->product_id
+                            ? $saleItem->description
+                            : trim(($productName ?? 'Item') . ($saleItem->description ? ' ' . $saleItem->description : '')),
+                        'color' => $saleItem->color,
+                        'warehouse_id' => $saleItem->warehouse_id,
+                        'delivered_qty' => $dcDisplayQty,
+                        'price' => $saleItem->price,
+                        'boxes' => $dcDisplayQty,
+                        'loose_pieces' => 0,
+                    ];
+                    if ($hasDcBreakdownCol) {
+                        $dcItemData['warehouse_breakdown'] = $saleItem->warehouse_breakdown;
+                    }
+                    DeliveryChallanItem::create($dcItemData);
+                }
+            }
+
+            // Deduct warehouse stock ONLY for newly added items (DC items were already deducted on DC creation)
+            if (!empty($newStockDeductions)) {
+                $this->deductStockForNewConsolidationItems($sale, $newStockDeductions);
             }
 
             // Update DCs
@@ -1018,6 +1066,301 @@ class DirectDCController extends Controller
         } catch (\Exception $e) {
             DB::rollBack();
             return redirect()->back()->with('error', 'Consolidation failed: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Decode a base64 or JSON variant payload from the item color field.
+     */
+    private function decodeVariantPayload($rawColor): array
+    {
+        if (empty($rawColor)) {
+            return [];
+        }
+        $b64 = base64_decode((string) $rawColor, true);
+        if ($b64 !== false) {
+            $decoded = json_decode($b64, true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+        $decoded = is_string($rawColor) ? json_decode($rawColor, true) : $rawColor;
+        return is_array($decoded) ? $decoded : [];
+    }
+
+    /**
+     * Build SaleItem payload and stock-deduction descriptor for an item added during DC consolidation.
+     */
+    private function resolveNewConsolidationItem(
+        array $mi,
+        float $displayQty,
+        float $looseQty,
+        float $rate
+    ): ?array {
+        $whId = (int) ($mi['warehouse_id'] ?? 1);
+        if ($whId <= 0) {
+            $whId = 1;
+        }
+
+        $computeDiscount = function (float $lineGross) use ($mi): array {
+            if (isset($mi['discount_percent']) && $mi['discount_percent'] !== '' && $mi['discount_percent'] !== null) {
+                $pct = max(0, min(100, (float) $mi['discount_percent']));
+                $amt = round(($lineGross * $pct) / 100, 2);
+                $type = 'percent';
+            } else {
+                $amt = max(0, (float) ($mi['discount_amount'] ?? 0));
+                $pct = $lineGross > 0 ? round((min($lineGross, $amt) / $lineGross) * 100, 4) : 0;
+                $type = 'pkr';
+            }
+            $total = max(0, round($lineGross - $amt, 2));
+            return [$amt, $pct, $type, $total];
+        };
+
+        // Handle Product Set items
+        if (!empty($mi['product_set_id'])) {
+            $set = \App\Models\ProductSet::with('items.product')->find((int) $mi['product_set_id']);
+            if (!$set) {
+                return null;
+            }
+            $setQty = $displayQty + $looseQty;
+            $lineGross = round($setQty * $rate, 2);
+            [$discountAmt, $discountPercent, $discountType, $lineTotal] = $computeDiscount($lineGross);
+
+            return [
+                'dc_display_qty' => $setQty,
+                'sale_item' => [
+                    'product_id' => null,
+                    'product_set_id' => $set->id,
+                    'warehouse_id' => $whId,
+                    'warehouse_breakdown' => null,
+                    'brand_id' => null,
+                    'unit_id' => null,
+                    'size_mode' => 'std',
+                    'color' => null,
+                    'description' => $mi['description'] ?? ($set->code ? "[{$set->code}]" : null),
+                    'product_name' => $set->name,
+                    'qty' => $setQty,
+                    'total_pieces' => $setQty,
+                    'loose_pieces' => 0,
+                    'price' => $rate,
+                    'discount_amount' => $discountAmt,
+                    'discount_percent' => $discountPercent,
+                    'discount_type' => $discountType,
+                    'total' => $lineTotal,
+                    'delivered_qty' => $setQty,
+                ],
+                'stock_deduction' => [
+                    'is_set' => true,
+                    'set' => $set,
+                    'set_count' => $setQty,
+                    'warehouse_id' => $whId,
+                ],
+            ];
+        }
+
+        if (empty($mi['product_id'])) {
+            return null;
+        }
+
+        $product = Product::with('unit')->find((int) $mi['product_id']);
+        if (!$product) {
+            return null;
+        }
+
+        $ppb = (float) ($product->pieces_per_box > 0 ? $product->pieces_per_box : 1);
+        $sizeMode = $product->size_mode ?? ($mi['size_mode'] ?? 'by_pieces');
+        $variant = $this->decodeVariantPayload($mi['color'] ?? null);
+        $vUnit = strtolower(trim($variant['unit'] ?? $mi['unit'] ?? optional($product->unit)->name ?? ''));
+        $isPcsUnit = in_array($vUnit, ['pcs', 'pc', 'piece', 'pieces']);
+
+        if (in_array($sizeMode, ['by_kg', 'by_gm', 'by_meter', 'by_feet'])) {
+            if ($isPcsUnit) {
+                $wtConv = (float) ($variant['conv_factor'] ?? $ppb);
+                if ($wtConv <= 0) {
+                    $wtConv = 1;
+                }
+                $dispFactor = 1 / $wtConv;
+            } elseif (in_array($vUnit, ['in', 'inch', 'inches'])) {
+                $dispFactor = 12;
+            } elseif (in_array($vUnit, ['mm', 'millimeter', 'millimeters', 'gm', 'g'])) {
+                $dispFactor = 1000;
+            } elseif (!empty($variant['conv_factor']) && (float) $variant['conv_factor'] > 0) {
+                $dispFactor = 1 / (float) $variant['conv_factor'];
+            } else {
+                $dispFactor = (float) ($mi['disp_factor'] ?? 1);
+                if ($dispFactor <= 0) {
+                    $dispFactor = 1;
+                }
+            }
+            $stockPieces = $displayQty / $dispFactor;
+            $storedQty = $displayQty;
+            $dcDisplayQty = $displayQty;
+            $lineGross = round($displayQty * $rate, 2);
+        } elseif (in_array($sizeMode, ['by_cartons', 'by_box', 'by_size'])) {
+            if ($isPcsUnit) {
+                $stockPieces = $displayQty + $looseQty;
+                $storedQty = $ppb > 0 ? ($stockPieces / $ppb) : $stockPieces;
+                $dcDisplayQty = $stockPieces;
+                $lineGross = round($stockPieces * $rate, 2);
+            } else {
+                $stockPieces = ($displayQty * $ppb) + $looseQty;
+                $storedQty = $ppb > 0 ? ($stockPieces / $ppb) : $stockPieces;
+                $dcDisplayQty = $storedQty;
+                $piecePrice = $ppb > 0 ? ($rate / $ppb) : $rate;
+                $lineGross = round(($displayQty * $rate) + ($looseQty * $piecePrice), 2);
+            }
+        } else {
+            $stockPieces = $displayQty + $looseQty;
+            $storedQty = $stockPieces;
+            $dcDisplayQty = $stockPieces;
+            $lineGross = round($stockPieces * $rate, 2);
+        }
+
+        [$discountAmt, $discountPercent, $discountType, $lineTotal] = $computeDiscount($lineGross);
+
+        $breakdown = $this->parseWarehouseBreakdown($mi['warehouse_breakdown'] ?? null);
+        if (count($breakdown) > 0) {
+            $whId = (int) ($breakdown[0]['wh_id'] ?? $breakdown[0]['warehouse_id'] ?? $whId);
+        }
+
+        return [
+            'dc_display_qty' => $dcDisplayQty,
+            'sale_item' => [
+                'product_id' => $product->id,
+                'product_set_id' => null,
+                'warehouse_id' => $whId,
+                'warehouse_breakdown' => count($breakdown) > 1 ? json_encode($breakdown) : null,
+                'brand_id' => $product->brand_id,
+                'unit_id' => $product->unit_id,
+                'size_mode' => $sizeMode,
+                'color' => $mi['color'] ?? null,
+                'description' => $mi['description'] ?? null,
+                'product_name' => $product->item_name,
+                'qty' => $storedQty,
+                'total_pieces' => $stockPieces,
+                'loose_pieces' => $looseQty,
+                'price' => $rate,
+                'discount_amount' => $discountAmt,
+                'discount_percent' => $discountPercent,
+                'discount_type' => $discountType,
+                'total' => $lineTotal,
+                'delivered_qty' => $stockPieces,
+            ],
+            'stock_deduction' => [
+                'is_set' => false,
+                'product_id' => $product->id,
+                'ppb' => $ppb,
+                'stock_pieces' => $stockPieces,
+                'warehouse_id' => $whId,
+                'breakdown' => $breakdown,
+            ],
+        ];
+    }
+
+    /**
+     * Deduct WarehouseStock and log stock_movements for items newly added during DC consolidation.
+     */
+    private function deductStockForNewConsolidationItems(Sale $sale, array $deductions): void
+    {
+        $warehouseNames = Warehouse::pluck('warehouse_name', 'id');
+        $movements = [];
+        $now = now();
+
+        foreach ($deductions as $ded) {
+            if (!empty($ded['is_set'])) {
+                $set = $ded['set'];
+                $setCount = (float) $ded['set_count'];
+                $targetWhId = (int) $ded['warehouse_id'];
+
+                foreach ($set->items as $setItem) {
+                    $p = $setItem->product;
+                    if (!$p) {
+                        continue;
+                    }
+                    $pMode = $p->size_mode ?? '';
+                    $itemSetQty = (float) $setItem->quantity * $setCount;
+                    $qtyDeduct = $itemSetQty;
+
+                    if ($pMode === 'by_kg' || $pMode === 'by_gm') {
+                        $conv = (float) ($setItem->conv_factor > 0 ? $setItem->conv_factor : 0);
+                        $wpp = (float) ($setItem->weight_per_piece > 0 ? $setItem->weight_per_piece : 0);
+                        $unit = strtolower(trim($setItem->variant_unit ?? ''));
+                        if ($unit === 'gm' || $unit === 'g') {
+                            $qtyDeduct = $itemSetQty / 1000.0;
+                        } elseif (in_array($unit, ['pcs', 'pc', 'piece', 'pieces']) || ($conv > 0 && $conv != 1) || $wpp > 0) {
+                            if ($conv > 0 && $conv != 1) {
+                                $qtyDeduct = $itemSetQty * $conv;
+                            } elseif ($wpp > 0) {
+                                $qtyDeduct = $itemSetQty * ($wpp / 1000.0);
+                            }
+                        }
+                    } elseif ($pMode === 'by_meter' || $pMode === 'by_feet') {
+                        $conv = (float) ($setItem->conv_factor > 0 ? $setItem->conv_factor : 1);
+                        $qtyDeduct = $itemSetQty * ($conv > 0 ? $conv : 1);
+                    }
+
+                    $pPpb = (float) ($p->pieces_per_box > 0 ? $p->pieces_per_box : 1);
+                    $this->adjustWarehouseStock($targetWhId, (int) $p->id, -$qtyDeduct, $pPpb);
+                    $movements[] = [
+                        'product_id' => $p->id,
+                        'type' => 'out',
+                        'qty' => -$qtyDeduct,
+                        'ref_type' => 'sale',
+                        'ref_id' => $sale->id,
+                        'note' => 'Sale Posted #' . $sale->invoice_no . ' (Set: ' . $set->name . ' x' . $setCount . ')',
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+                continue;
+            }
+
+            $productId = (int) $ded['product_id'];
+            $ppb = (float) $ded['ppb'];
+            $stockPieces = (float) $ded['stock_pieces'];
+            $whId = (int) $ded['warehouse_id'];
+            $breakdown = $ded['breakdown'] ?? [];
+
+            if (count($breakdown) > 1) {
+                $sumAlloc = array_sum(array_map(fn($a) => (float) ($a['qty'] ?? 0), $breakdown));
+                foreach ($breakdown as $alloc) {
+                    $allocWhId = (int) ($alloc['wh_id'] ?? $alloc['warehouse_id'] ?? $whId);
+                    $allocQty = (float) ($alloc['qty'] ?? 0);
+                    if ($allocWhId <= 0 || $allocQty <= 0) {
+                        continue;
+                    }
+                    $allocPieces = $sumAlloc > 0 ? ($stockPieces * ($allocQty / $sumAlloc)) : $allocQty;
+                    $this->adjustWarehouseStock($allocWhId, $productId, -$allocPieces, $ppb);
+                    $whLabel = $warehouseNames[$allocWhId] ?? "Warehouse #{$allocWhId}";
+                    $movements[] = [
+                        'product_id' => $productId,
+                        'type' => 'out',
+                        'qty' => -$allocPieces,
+                        'ref_type' => 'sale',
+                        'ref_id' => $sale->id,
+                        'note' => "Sale Posted #{$sale->invoice_no} ({$whLabel})",
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+            } else {
+                $this->adjustWarehouseStock($whId, $productId, -$stockPieces, $ppb);
+                $whLabel = $warehouseNames[$whId] ?? "Warehouse #{$whId}";
+                $movements[] = [
+                    'product_id' => $productId,
+                    'type' => 'out',
+                    'qty' => -$stockPieces,
+                    'ref_type' => 'sale',
+                    'ref_id' => $sale->id,
+                    'note' => "Sale Posted #{$sale->invoice_no} ({$whLabel})",
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+        }
+
+        if (!empty($movements)) {
+            DB::table('stock_movements')->insert($movements);
         }
     }
 

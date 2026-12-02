@@ -174,6 +174,35 @@
         padding: 12px !important;
         box-shadow: var(--pos-shadow) !important;
     }
+
+    #extraConsolidateTable {
+        border: 1px solid #dee2e6 !important;
+    }
+    #extraConsolidateTable th, #extraConsolidateTable td {
+        border: 1px solid #dee2e6 !important;
+        vertical-align: middle;
+    }
+    #extraConsolidateTable .form-control,
+    #extraConsolidateTable .form-select,
+    .new-item-row .select2-container--default .select2-selection--single {
+        border: 1px solid #ced4da !important;
+        box-shadow: none !important;
+        height: 36px !important;
+        border-radius: 6px !important;
+    }
+    .new-item-row .select2-container--default .select2-selection--single {
+        display: flex;
+        align-items: center;
+    }
+    .new-item-row .select2-container--default .select2-selection--single .select2-selection__rendered {
+        line-height: 34px !important;
+        font-size: 0.84rem !important;
+        font-weight: 500 !important;
+        color: var(--pos-text-main) !important;
+    }
+    .new-item-row .select2-container--default .select2-selection--single .select2-selection__arrow {
+        height: 34px !important;
+    }
 </style>
 
 @php
@@ -246,16 +275,31 @@
                     Prev Balance: <strong class="{{ $prevBalance >= 0 ? 'text-danger' : 'text-success' }}">{{ number_format(abs($prevBalance), 2) }} {{ $balType }}</strong>
                 </span>
                 <span class="badge bg-light text-primary border px-2 py-1" style="font-size: 0.75rem;">
-                    Bill Amount: <strong>+{{ number_format($grandTotal, 2) }}</strong>
+                    Bill Amount: <strong id="lblTopBillAmount">+{{ number_format($grandTotal, 2) }}</strong>
                 </span>
                 <span class="badge bg-light text-dark border px-2 py-1" style="font-size: 0.75rem;">
-                    Net Balance: <strong class="{{ $netBalance >= 0 ? 'text-danger' : 'text-success' }}">{{ number_format(abs($netBalance), 2) }} {{ $netBalType }}</strong>
+                    Net Balance: <strong id="lblTopNetBalance" class="{{ $netBalance >= 0 ? 'text-danger' : 'text-success' }}">{{ number_format(abs($netBalance), 2) }} {{ $netBalType }}</strong>
                 </span>
             </div>
         </div>
 
+        @if(session('error'))
+            <div class="alert alert-danger py-2 px-3 mb-2 small fw-semibold rounded-2">
+                <i class="fas fa-exclamation-triangle me-1"></i> {{ session('error') }}
+            </div>
+        @endif
+        @if($errors->any())
+            <div class="alert alert-danger py-2 px-3 mb-2 small rounded-2">
+                <ul class="mb-0 ps-3">
+                    @foreach($errors->all() as $error)
+                        <li>{{ $error }}</li>
+                    @endforeach
+                </ul>
+            </div>
+        @endif
+
         {{-- TOP INFORMATION PANEL FORM --}}
-        <form action="{{ route('direct-dc.consolidate.store') }}" method="POST">
+        <form action="{{ route('direct-dc.consolidate.store') }}" method="POST" id="consolidateForm">
             @csrf
             <input type="hidden" name="customer_id" value="{{ $customer->id ?? ($customerId ?? '') }}">
             @foreach($dcIds as $did)
@@ -349,17 +393,18 @@
                     </div>
                 </div>
             </div>
-            </div>
             
             {{-- DELIVERIES ITEMS TABLE --}}
-            <div class="card-panel">
-                <div class="d-flex justify-content-between align-items-center mb-2 px-1">
-                    <span class="fw-bold text-dark" style="font-size: 0.82rem;">
+            <div class="card-panel mb-3">
+                <div class="d-flex justify-content-between align-items-center mb-2 px-1 flex-wrap gap-2">
+                    <span class="fw-bold text-dark" style="font-size: 0.85rem;">
                         <i class="fas fa-boxes-stacked text-primary me-1"></i> Delivery Items to be Invoiced
                     </span>
-                    <span class="badge bg-primary text-white font-monospace px-2 py-1" style="font-size: 0.75rem;">
-                        {{ count($mergedItems) }} {{ count($mergedItems) == 1 ? 'Item' : 'Items' }} &bull; Total Units: <span id="lblTotalUnits">{{ $totalPieces }}</span>
-                    </span>
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="badge bg-primary text-white font-monospace px-2 py-1" style="font-size: 0.75rem;">
+                            <span id="lblItemCount">{{ count($mergedItems) }}</span> <span id="lblItemWord">{{ count($mergedItems) == 1 ? 'Item' : 'Items' }}</span> &bull; Total Units: <span id="lblTotalUnits">{{ $totalPieces }}</span>
+                        </span>
+                    </div>
                 </div>
 
                 <div class="table-responsive border rounded-2">
@@ -374,7 +419,7 @@
                                 <th class="py-2 px-3 text-end fw-bold text-secondary text-uppercase" style="font-size: 11px; width: 16%;">Line Total</th>
                             </tr>
                         </thead>
-                        <tbody>
+                        <tbody id="tblItemsBody">
                             @foreach($mergedItems as $key => $mi)
                             @php 
                                 $amount = $mi['amount'] ?? ($mi['display_qty'] * $mi['price']);
@@ -393,11 +438,11 @@
                                     }
                                 }
                             @endphp
-                            <tr class="item-row">
+                            <tr class="item-row dc-item-row">
                                 <td class="px-3">
                                     <div class="fw-bold text-dark">{{ $mi['product']->item_name ?? 'N/A' }}</div>
                                     <div class="small text-muted">
-                                        @if(count($dcs) > 1 && !empty($mi['dc_number']))
+                                        @if(!empty($mi['dc_number']))
                                             <span class="badge bg-secondary-subtle text-secondary border px-1 py-0 me-1" style="font-size: 10px;">{{ $mi['dc_number'] }}</span>
                                         @endif
                                         {!! $vName !!}
@@ -405,6 +450,8 @@
                                             <span class="text-secondary ms-1">({{ $mi['description'] }})</span>
                                         @endif
                                     </div>
+                                    <input type="hidden" name="items[{{ $key }}][is_new]" value="0">
+                                    <input type="hidden" name="items[{{ $key }}][dc_item_id]" value="{{ $mi['dc_item_id'] ?? '' }}">
                                     <input type="hidden" name="items[{{ $key }}][product_id]" value="{{ $mi['product_id'] }}">
                                     <input type="hidden" name="items[{{ $key }}][warehouse_id]" value="{{ $mi['warehouse_id'] }}">
                                     <input type="hidden" name="items[{{ $key }}][color]" value="{{ $mi['color'] }}">
@@ -432,22 +479,67 @@
                             </tr>
                             @endforeach
                         </tbody>
-                        <tfoot style="background-color: #f8fafc; border-top: 2px solid #cbd5e1;">
-                            <tr>
-                                <td colspan="5" class="text-end fw-bold text-dark text-uppercase py-2 px-3" style="font-size: 0.85rem;">
-                                    Total Invoice Bill Amount:
-                                </td>
-                                <td class="text-end fw-bold font-monospace text-success fs-6 py-2 px-3" id="lblGrandTotal">
-                                    PKR {{ number_format($grandTotal, 2) }}
-                                </td>
-                            </tr>
-                        </tfoot>
                     </table>
+                </div>
+
+                {{-- ADDITIONAL NEW ITEMS SECTION (Matching Direct DC Create UI) --}}
+                <div class="mt-3 border rounded-2 overflow-hidden bg-white">
+                    <div class="d-flex justify-content-between align-items-center px-3 py-2 bg-light border-bottom flex-wrap gap-2">
+                        <div>
+                            <span class="fw-bold text-dark" style="font-size: 0.84rem;">
+                                <i class="fas fa-plus-circle text-primary me-1"></i> Additional New Items (Optional)
+                            </span>
+                            <small class="text-muted ms-2 d-none d-md-inline" style="font-size: 0.74rem;">
+                                Naye items add karein — stock selected location se deduct hoga aur DC &amp; Invoice dono mein add honge
+                            </small>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1" id="extraItemsBadge" style="display: none; font-size: 0.74rem;">
+                                <span id="extraItemsCount">0</span> Added &bull; PKR <span id="extraItemsTotal">0.00</span>
+                            </span>
+                            <button type="button" class="btn btn-sm btn-primary fw-bold px-3 d-inline-flex align-items-center gap-1 shadow-sm" id="btnAddNewItem" style="height: 30px; font-size: 0.78rem;">
+                                <i class="fas fa-plus"></i> Add New Item
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="table-responsive p-2" id="extraConsolidateWrap" style="display: none;">
+                        <table class="table table-hover table-bordered align-middle mb-0" id="extraConsolidateTable" style="font-size: 0.82rem;">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width: 22%;" class="fw-bold text-dark">Product</th>
+                                    <th style="width: 9%;" class="fw-bold text-dark text-center">Item Code</th>
+                                    <th style="width: 17%;" class="fw-bold text-dark">Location</th>
+                                    <th style="width: 9%;" class="fw-bold text-dark text-center">Stock</th>
+                                    <th style="width: 8%;" class="fw-bold text-dark text-center">Qty</th>
+                                    <th style="width: 12%;" class="fw-bold text-dark text-center">Description</th>
+                                    <th style="width: 9%;" class="fw-bold text-dark text-end">Price</th>
+                                    <th style="width: 6%;" class="fw-bold text-dark text-center">Disc %</th>
+                                    <th style="width: 9%;" class="fw-bold text-dark text-end">Amount</th>
+                                    <th style="width: 4%;" class="text-center"><i class="fas fa-trash text-danger"></i></th>
+                                </tr>
+                            </thead>
+                            <tbody id="extraConsolidateBody"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                {{-- COMBINED TOTAL SUMMARY BAR --}}
+                <div class="d-flex justify-content-between align-items-center mt-3 p-2 px-3 rounded-2 border" style="background-color: #f8fafc;">
+                    <small class="text-muted" style="font-size: 0.74rem;">
+                        <i class="fas fa-info-circle text-primary me-1"></i>
+                        DC items had stock deducted at dispatch; only newly added items deduct warehouse stock now.
+                    </small>
+                    <div class="d-flex align-items-center gap-3">
+                        <span class="fw-bold text-dark text-uppercase" style="font-size: 0.85rem;">Total Invoice Bill Amount:</span>
+                        <span class="fw-bold font-monospace text-success fs-5" id="lblGrandTotal">PKR {{ number_format($grandTotal, 2) }}</span>
+                    </div>
                 </div>
             </div>
         </form>
     </div>
 </div>
+@include('admin_panel.sale.partials.multi_warehouse_modal')
 
 <script>
     document.addEventListener('DOMContentLoaded', function() {
@@ -685,43 +777,98 @@
     });
 
     // Dynamic Calculation Logic
+    const prevCustomerBalance = {{ (float) $prevBalance }};
+
+    window.updateConsolidateTotals = function() {
+        let grandTotal = 0;
+        let totalUnits = 0;
+        let itemCount = 0;
+
+        // 1. Existing DC items
+        document.querySelectorAll('#tblItemsBody .dc-item-row').forEach(row => {
+            const qtyInput = row.querySelector('.input-qty');
+            const priceInput = row.querySelector('.input-price');
+            const discountInput = row.querySelector('.input-discount');
+            const totalCell = row.querySelector('.line-total');
+
+            const qty = parseFloat(qtyInput ? qtyInput.value : 0) || 0;
+            const price = parseFloat(priceInput ? priceInput.value : 0) || 0;
+            const discount = parseFloat(discountInput ? discountInput.value : 0) || 0;
+
+            let amount = (qty * price) - discount;
+            if (amount < 0) amount = 0;
+
+            if (totalCell) {
+                totalCell.textContent = amount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+            }
+
+            grandTotal += amount;
+            totalUnits += qty;
+            itemCount++;
+        });
+
+        // 2. Newly added items
+        let extraCount = 0;
+        let extraTotal = 0;
+        document.querySelectorAll('#extraConsolidateBody .new-item-row').forEach(row => {
+            const amtEl = row.querySelector('.extra-amount-display');
+            const qtyEl = row.querySelector('.display-qty-input');
+            const amt = parseFloat(amtEl ? amtEl.value : 0) || 0;
+            const qty = parseFloat(qtyEl ? qtyEl.value : 0) || 0;
+
+            extraTotal += amt;
+            grandTotal += amt;
+            totalUnits += qty;
+            extraCount++;
+            itemCount++;
+        });
+
+        const extraWrap = document.getElementById('extraConsolidateWrap');
+        const extraBadge = document.getElementById('extraItemsBadge');
+        if (extraWrap && extraBadge) {
+            if (extraCount > 0) {
+                extraWrap.style.display = '';
+                extraBadge.style.display = '';
+                document.getElementById('extraItemsCount').textContent = extraCount;
+                document.getElementById('extraItemsTotal').textContent = extraTotal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+            } else {
+                extraWrap.style.display = 'none';
+                extraBadge.style.display = 'none';
+            }
+        }
+
+        const cleanUnits = Math.round(totalUnits * 10000) / 10000;
+        document.getElementById('lblGrandTotal').textContent = 'PKR ' + grandTotal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        document.getElementById('lblTotalUnits').textContent = cleanUnits;
+
+        const itemCountEl = document.getElementById('lblItemCount');
+        const itemWordEl = document.getElementById('lblItemWord');
+        if (itemCountEl) itemCountEl.textContent = itemCount;
+        if (itemWordEl) itemWordEl.textContent = itemCount === 1 ? 'Item' : 'Items';
+
+        const topBillEl = document.getElementById('lblTopBillAmount');
+        if (topBillEl) {
+            topBillEl.textContent = '+' + grandTotal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+        }
+
+        const topNetEl = document.getElementById('lblTopNetBalance');
+        if (topNetEl) {
+            const netBal = prevCustomerBalance + grandTotal;
+            const netType = netBal >= 0 ? 'Dr' : 'Cr';
+            topNetEl.className = netBal >= 0 ? 'text-danger' : 'text-success';
+            topNetEl.textContent = Math.abs(netBal).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + netType;
+        }
+    };
+
     document.addEventListener('DOMContentLoaded', function() {
         const table = document.getElementById('tblItems');
         if (!table) return;
-
-        function updateTotals() {
-            let grandTotal = 0;
-            let totalUnits = 0;
-            const rows = table.querySelectorAll('.item-row');
-            
-            rows.forEach(row => {
-                const qtyInput = row.querySelector('.input-qty');
-                const priceInput = row.querySelector('.input-price');
-                const discountInput = row.querySelector('.input-discount');
-                const totalCell = row.querySelector('.line-total');
-                
-                const qty = parseFloat(qtyInput.value) || 0;
-                const price = parseFloat(priceInput.value) || 0;
-                const discount = parseFloat(discountInput.value) || 0;
-                
-                let amount = (qty * price) - discount;
-                if (amount < 0) amount = 0;
-                
-                totalCell.textContent = amount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-                
-                grandTotal += amount;
-                totalUnits += qty;
-            });
-            
-            document.getElementById('lblGrandTotal').textContent = 'PKR ' + grandTotal.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-            document.getElementById('lblTotalUnits').textContent = totalUnits;
-        }
 
         table.addEventListener('input', function(e) {
             if (e.target.classList.contains('input-qty') || 
                 e.target.classList.contains('input-price') || 
                 e.target.classList.contains('input-discount')) {
-                updateTotals();
+                window.updateConsolidateTotals();
             }
         });
     });
@@ -768,4 +915,359 @@
         </div>
     </div>
 </div>
+@endsection
+
+@section('js')
+@include('admin_panel.direct_dc.partials.warehouse_script')
+<script>
+$(document).ready(function() {
+    @php
+        $whMainId = $mainStoreId ?? (\App\Models\Warehouse::where('warehouse_name', 'like', '%Main Store%')->value('id') ?? 1);
+        $whCollection = isset($warehouses) ? $warehouses : \App\Models\Warehouse::orderByRaw("CASE WHEN id = {$whMainId} THEN 0 ELSE 1 END, is_shop DESC, id ASC")->get();
+    @endphp
+    const defaultWarehouseId = {{ (int) $whMainId }};
+    const warehouseOptionsHtml = `@foreach($whCollection as $wh)<option value="{{ $wh->id }}" {{ $wh->id == $whMainId ? 'selected' : '' }}>{{ $wh->is_shop ? '🏪 ' : '🏢 ' }}{{ addslashes($wh->warehouse_name) }}</option>@endforeach`;
+    const customerId = {{ (int) ($customer->id ?? ($customerId ?? 0)) }};
+    let newRowIndex = {{ count($mergedItems) }};
+
+    function formatProductResult(repo) {
+        if (repo.loading) return repo.text;
+        const stock = repo.stock !== undefined ? repo.stock : 0;
+        const sku = repo.sku || 'N/A';
+        const stockVal = parseFloat(repo.stock_pieces !== undefined ? repo.stock_pieces : repo.stock) || 0;
+        const badgeClass = stockVal > 0 ? 'bg-success' : 'bg-danger';
+
+        return $(`
+            <div class="clearfix py-1">
+                <div class="float-start">
+                    <div class="fw-bold">${repo.name || repo.text}</div>
+                    <small class="text-muted">SKU: ${sku}</small>
+                </div>
+                <div class="float-end text-end">
+                    <span class="badge ${badgeClass} rounded-pill px-2 py-1" style="font-size:0.75rem;">Total: ${stock}</span>
+                </div>
+            </div>
+        `);
+    }
+
+    function formatProductSelection(repo) {
+        return repo.name || repo.text;
+    }
+
+    function initNewProductSelect2($el) {
+        $el.select2({
+            placeholder: 'Select Product...',
+            allowClear: true,
+            width: '100%',
+            ajax: {
+                url: '{{ route("products.ajax.search") }}',
+                dataType: 'json',
+                delay: 250,
+                data: function(params) {
+                    return {
+                        term: params.term,
+                        page: params.page || 1
+                    };
+                },
+                processResults: function(data, params) {
+                    params.page = params.page || 1;
+                    return {
+                        results: data.results,
+                        pagination: {
+                            more: data.pagination && data.pagination.more
+                        }
+                    };
+                },
+                cache: true
+            },
+            minimumInputLength: 0,
+            escapeMarkup: function(m) { return m; },
+            templateResult: formatProductResult,
+            templateSelection: formatProductSelection
+        });
+    }
+
+    function computeDispFactor(data, variantObj) {
+        const sizeMode = (data.size_mode || '').toLowerCase();
+        const ppb = parseFloat(data.pieces_per_box) || 1;
+        const vUnit = ((variantObj && variantObj.unit) || data.unit_name || '').toLowerCase().trim();
+
+        if (['by_kg', 'by_gm', 'by_meter', 'by_feet'].includes(sizeMode)) {
+            if (['pcs', 'pc', 'piece', 'pieces'].includes(vUnit)) {
+                const wtConv = parseFloat(variantObj && variantObj.conv_factor) || ppb || 1;
+                return wtConv > 0 ? (1 / wtConv) : 1;
+            }
+            if (['in', 'inch', 'inches'].includes(vUnit)) return 12;
+            if (['mm', 'millimeter', 'millimeters', 'gm', 'g'].includes(vUnit)) return 1000;
+            if (variantObj && parseFloat(variantObj.conv_factor) > 0) {
+                return 1 / parseFloat(variantObj.conv_factor);
+            }
+            return 1;
+        }
+        return 1;
+    }
+
+    function calculateNewConsolidateRow($tr) {
+        const qtyStr = ($tr.find('.display-qty-input').val() || '').toString().trim();
+        const rawQty = parseFloat(qtyStr) || 0;
+        const price = parseFloat($tr.find('.price-input').val()) || 0;
+        const disc = parseFloat($tr.find('.extra-disc-input').val()) || 0;
+        const sizeMode = ($tr.find('.size-mode-hidden').val() || '').toLowerCase();
+        const unitLower = ($tr.find('.new-unit-hidden').val() || '').toLowerCase();
+        const isPcsUnit = ['pcs', 'pc', 'piece', 'pieces'].includes(unitLower);
+
+        let realQty = rawQty;
+        let looseQty = 0;
+        let amount = 0;
+
+        if ((sizeMode === 'by_cartons' || sizeMode === 'by_box' || sizeMode === 'by_size') && !isPcsUnit) {
+            const packQty = parseFloat($tr.find('.pack-qty-hidden').val()) || 1;
+            if (qtyStr.includes('.')) {
+                const parts = qtyStr.split('.');
+                const boxes = parseInt(parts[0]) || 0;
+                const loose = parseInt(parts[1]) || 0;
+                realQty = boxes;
+                looseQty = loose;
+                const piecePrice = packQty > 0 ? (price / packQty) : price;
+                amount = (boxes * price) + (loose * piecePrice);
+            } else {
+                realQty = rawQty;
+                looseQty = 0;
+                amount = rawQty * price;
+            }
+        } else {
+            realQty = rawQty;
+            looseQty = 0;
+            amount = rawQty * price;
+        }
+
+        if (disc > 0) {
+            amount = amount - (amount * (disc / 100));
+        }
+        if (amount < 0) amount = 0;
+
+        $tr.find('.extra-real-qty').val(realQty);
+        $tr.find('.extra-real-loose').val(looseQty);
+        $tr.find('.extra-amount-display').val(amount.toFixed(2));
+        window.updateConsolidateTotals();
+    }
+
+    function addNewItemRow() {
+        const idx = newRowIndex++;
+        const rowHtml = `
+            <tr class="new-item-row">
+                <td>
+                    <select class="form-select product-select" style="width: 100%;">
+                        <option value="">Select Product...</option>
+                    </select>
+                    <input type="hidden" name="items[${idx}][is_new]" value="1">
+                    <input type="hidden" name="items[${idx}][product_id]" class="product-id-hidden" value="">
+                    <input type="hidden" name="items[${idx}][product_set_id]" class="product-set-id-hidden" value="">
+                    <input type="hidden" name="items[${idx}][color]" class="variant-data-hidden" value="">
+                    <input type="hidden" name="items[${idx}][size_mode]" class="size-mode-hidden" value="">
+                    <input type="hidden" name="items[${idx}][disp_factor]" class="disp-factor-hidden" value="1">
+                    <input type="hidden" name="items[${idx}][unit]" class="new-unit-hidden" value="Pcs">
+                    <input type="hidden" class="pack-qty-hidden" value="1">
+                </td>
+                <td>
+                    <input type="text" class="form-control item-code-display text-center bg-light font-monospace" readonly placeholder="—" tabindex="-1">
+                </td>
+                <td class="col-wh">
+                    <div class="d-flex align-items-center gap-1">
+                        <select class="form-select form-select-sm row-warehouse-select fw-semibold" name="items[${idx}][warehouse_id]" style="font-size:0.75rem; flex: 1; min-width: 0;">
+                            ${warehouseOptionsHtml}
+                        </select>
+                        <button type="button" class="btn btn-sm btn-outline-primary btn-split-wh px-1 py-0" title="Deliver from Multiple Locations (Shop & Warehouse)" style="height: 36px; min-width: 28px;">
+                            <i class="fas fa-boxes" style="font-size: 0.72rem;"></i>
+                        </button>
+                    </div>
+                    <input type="hidden" class="warehouse-breakdown-input" name="items[${idx}][warehouse_breakdown]" value="">
+                    <div class="mwh-applied-badge-wrap mt-1" style="display: none;"></div>
+                    <div class="wh-stock-hint text-muted mt-1" style="font-size: 0.65rem; line-height: 1.2; display: none; cursor: pointer;" title="Click to split across warehouses"></div>
+                </td>
+                <td>
+                    <input type="text" class="form-control stock-display text-center bg-light" readonly tabindex="-1">
+                </td>
+                <td>
+                    <input type="text" class="form-control display-qty-input text-center fw-bold" value="1">
+                    <input type="hidden" name="items[${idx}][display_qty]" class="extra-real-qty" value="1">
+                    <input type="hidden" name="items[${idx}][loose_qty]" class="extra-real-loose" value="0">
+                </td>
+                <td>
+                    <input type="text" name="items[${idx}][description]" class="form-control" placeholder="Description">
+                </td>
+                <td>
+                    <input type="number" step="any" min="0" name="items[${idx}][price]" class="form-control price-input text-end fw-bold" value="0">
+                </td>
+                <td>
+                    <input type="number" step="any" min="0" name="items[${idx}][discount_percent]" class="form-control extra-disc-input text-center" value="0">
+                </td>
+                <td>
+                    <input type="text" class="form-control extra-amount-display text-end bg-light fw-bold text-primary" value="0.00" readonly tabindex="-1">
+                </td>
+                <td class="text-center">
+                    <button type="button" class="btn btn-outline-danger btn-sm rounded-circle btn-remove-new-item" style="width: 28px; height: 28px; padding: 0;" title="Remove Row">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </td>
+            </tr>
+        `;
+
+        const $row = $(rowHtml);
+        $row.find('.row-warehouse-select').val(defaultWarehouseId);
+        $('#extraConsolidateBody').append($row);
+        calculateNewConsolidateRow($row);
+
+        const $select = $row.find('.product-select');
+        initNewProductSelect2($select);
+        setTimeout(function() {
+            $select.select2('open');
+        }, 50);
+    }
+
+    $('#btnAddNewItem').on('click', function() {
+        addNewItemRow();
+    });
+
+    $(document).on('click', '.btn-remove-new-item', function() {
+        $(this).closest('tr').remove();
+        window.updateConsolidateTotals();
+    });
+
+    $(document).on('keyup change', '.new-item-row .display-qty-input, .new-item-row .price-input, .new-item-row .extra-disc-input', function() {
+        calculateNewConsolidateRow($(this).closest('tr'));
+    });
+
+    DirectDcWarehouse.bindEvents(function($row) {
+        if ($row && $row.length && $row.hasClass('new-item-row')) {
+            calculateNewConsolidateRow($row);
+        } else {
+            window.updateConsolidateTotals();
+        }
+    });
+
+    $(document).on('select2:select', '.new-item-row .product-select', function(e) {
+        const $row = $(this).closest('tr');
+        const data = e.params.data || {};
+        const val = data.id;
+
+        $row.removeData('product_warehouses');
+        $row.find('.warehouse-breakdown-input').val('');
+        $row.find('.mwh-applied-badge-wrap').html('').hide();
+        $row.find('.wh-stock-hint').html('').hide();
+
+        const sku = data.sku || data.item_code || '';
+        $row.find('.item-code-display').val(sku);
+        $row.find('.size-mode-hidden').val(data.size_mode || 'by_pieces');
+        $row.find('.pack-qty-hidden').val(data.pieces_per_box || 1);
+
+        const unitName = data.unit_name || 'Pcs';
+        $row.find('.new-unit-hidden').val(unitName);
+
+        // Product Set selected
+        if (data.is_set && data.set_id) {
+            $row.find('.product-id-hidden').val('');
+            $row.find('.product-set-id-hidden').val(data.set_id);
+            $row.find('.variant-data-hidden').val('');
+            $row.find('.disp-factor-hidden').val('1');
+            $row.find('.btn-split-wh').hide();
+            $row.find('.stock-display').val('SET');
+            $row.find('.price-input').val(parseFloat(data.retail_price) || 0);
+            calculateNewConsolidateRow($row);
+            return;
+        }
+
+        $row.find('.product-set-id-hidden').val('');
+        $row.find('.btn-split-wh').show();
+
+        let realId = val;
+        let variantB64 = '';
+        let variantObj = null;
+
+        if (val && typeof val === 'string' && val.includes('|variant|')) {
+            const parts = val.split('|variant|');
+            realId = parts[0];
+            variantB64 = parts[1] || '';
+            try {
+                variantObj = JSON.parse(atob(variantB64));
+            } catch (err) {
+                variantObj = null;
+            }
+        }
+
+        $row.find('.product-id-hidden').val(realId || '');
+        $row.find('.variant-data-hidden').val(variantB64);
+        $row.find('.disp-factor-hidden').val(computeDispFactor(data, variantObj));
+        $row.find('.stock-display').val(data.stock !== undefined ? data.stock : 0);
+
+        const initialPrice = (variantObj && parseFloat(variantObj.sale_price) > 0)
+            ? parseFloat(variantObj.sale_price)
+            : (parseFloat(data.retail_price) || 0);
+        $row.find('.price-input').val(initialPrice);
+        calculateNewConsolidateRow($row);
+
+        if (realId) {
+            $.get('{{ route("get-price") }}', { product_id: realId, customer_id: customerId }, function(res) {
+                if (res) {
+                    const hasVariantSalePrice = variantObj && parseFloat(variantObj.sale_price) > 0;
+                    if (!hasVariantSalePrice && res.retail_price !== undefined && parseFloat(res.retail_price) > 0) {
+                        $row.find('.price-input').val(res.retail_price);
+                        calculateNewConsolidateRow($row);
+                    }
+                }
+            });
+
+            DirectDcWarehouse.loadWarehousesForRow($row, realId, $row.find('.row-warehouse-select').val() || defaultWarehouseId);
+        }
+    });
+
+    $(document).on('select2:clear', '.new-item-row .product-select', function() {
+        const $row = $(this).closest('tr');
+        $row.find('.product-id-hidden, .product-set-id-hidden, .variant-data-hidden, .warehouse-breakdown-input, .item-code-display, .stock-display').val('');
+        $row.find('.wh-stock-hint').html('').hide();
+        $row.find('.price-input').val(0);
+        $row.find('.new-unit-hidden').val('Pcs');
+        calculateNewConsolidateRow($row);
+    });
+
+    // Prevent Enter key from accidentally submitting form while typing in inputs
+    $('#consolidateForm').on('keydown', 'input', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            return false;
+        }
+    });
+
+    // Clean empty unselected rows & validate before submit
+    $('#consolidateForm').on('submit', function(e) {
+        let invalidMsg = '';
+
+        $('#extraConsolidateBody tr.new-item-row').each(function() {
+            const $row = $(this);
+            const pid = $row.find('.product-id-hidden').val();
+            const setId = $row.find('.product-set-id-hidden').val();
+            if (!pid && !setId) {
+                $row.remove();
+                return;
+            }
+            calculateNewConsolidateRow($row);
+            const q = parseFloat($row.find('.extra-real-qty').val()) || 0;
+            const l = parseFloat($row.find('.extra-real-loose').val()) || 0;
+            if (q <= 0 && l <= 0) {
+                invalidMsg = 'Please enter a valid quantity (> 0) for every newly added item.';
+                return false;
+            }
+        });
+
+        if (invalidMsg) {
+            e.preventDefault();
+            Swal.fire({ icon: 'warning', title: 'Invalid Item Quantity', text: invalidMsg });
+            return false;
+        }
+
+        const $submitBtn = $(this).find('button[type="submit"]');
+        $submitBtn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i> Generating...');
+    });
+});
+</script>
 @endsection

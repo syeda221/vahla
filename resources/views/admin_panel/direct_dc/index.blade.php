@@ -195,10 +195,17 @@
                                         $isInvoiced = $dc->is_invoiced || !empty($dc->invoice_id) || ($dc->sale && $dc->sale->sale_type === 'direct_sale');
                                         $isHighlighted = (request('highlight_dc') == $dc->id) || (request('sale_id') && $dc->sale_id == request('sale_id') && !$isInvoiced);
                                         $dcRef = $dc->reference_no ?? ($dc->sale?->reference ?? '');
-                                        $dcProductNames = $dc->items->map(function($item) {
-                                            return $item->product ? $item->product->item_name : ($item->description ?? '');
+                                        $isSingleDirectDcInvoice = $isInvoiced
+                                            && $dc->sale
+                                            && $dc->sale->sale_type === 'direct_sale'
+                                            && $dc->sale->deliveryChallans->count() === 1
+                                            && $dc->sale->items->count() > $dc->items->count();
+                                        $displayItemsCollection = $isSingleDirectDcInvoice ? $dc->sale->items : $dc->items;
+                                        $dcProductNames = $displayItemsCollection->map(function($item) {
+                                            return $item->product ? $item->product->item_name : ($item->product_name ?? ($item->description ?? ''));
                                         })->filter()->unique()->values();
                                         $dcProductNamesStr = $dcProductNames->implode(', ');
+                                        $dcItemsCount = $displayItemsCollection->count();
                                     @endphp
                                     <tr class="{{ $isHighlighted ? 'highlight-uninvoiced-dc' : '' }}" id="dc-row-{{ $dc->id }}">
                                         <td class="text-center">
@@ -234,7 +241,7 @@
                                                 <span class="badge bg-secondary-subtle text-dark ms-1 px-1 py-0" style="font-size: 10px;">+{{ $dcProductNames->count() - 1 }}</span>
                                             @endif
                                         </td>
-                                        <td class="text-center font-monospace">{{ $dc->items->count() }}</td>
+                                        <td class="text-center font-monospace">{{ $dcItemsCount }}</td>
                                         <td class="text-center">
                                             @if($isInvoiced)
                                                 <span class="badge bg-success rounded-pill px-3 py-2 shadow-sm"><i class="fas fa-check-circle me-1"></i> invoiced</span>

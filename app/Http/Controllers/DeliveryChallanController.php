@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Sale;
+use App\Models\SaleItem;
+use App\Models\Product;
 use App\Models\DeliveryChallan;
 use App\Models\DeliveryChallanItem;
 use App\Models\Warehouse;
@@ -188,8 +190,20 @@ class DeliveryChallanController extends Controller
             return is_numeric($qty) && $qty > 0;
         });
 
-        if (empty($deliveries)) {
-            return redirect()->back()->with('error', 'Please provide valid quantities to deliver.');
+        $rawNewItems = $request->input('new_items', []);
+        $validNewItems = [];
+        if (is_array($rawNewItems)) {
+            foreach ($rawNewItems as $ni) {
+                $qVal = is_numeric($ni['qty'] ?? null) ? (float) $ni['qty'] : 0;
+                $lVal = is_numeric($ni['loose_qty'] ?? null) ? (float) $ni['loose_qty'] : 0;
+                if (!empty($ni['product_id']) && ($qVal > 0 || $lVal > 0)) {
+                    $validNewItems[] = $ni;
+                }
+            }
+        }
+
+        if (empty($deliveries) && empty($validNewItems)) {
+            return redirect()->back()->with('error', 'Please provide valid quantities to deliver or add a new item.');
         }
 
         $headerWhId = (int) ($request->input('header_warehouse_id') ?: 0);
@@ -236,7 +250,6 @@ class DeliveryChallanController extends Controller
                 'created_by' => auth()->id()
             ]);
 
-            $anyDelivered = false;
             $hasBreakdownCol = self::hasWarehouseBreakdownColumn();
             $warehouseNames = Warehouse::pluck('warehouse_name', 'id');
 
@@ -255,103 +268,78 @@ class DeliveryChallanController extends Controller
                         $warehouseId = (int) ($breakdown[0]['wh_id'] ?? $breakdown[0]['warehouse_id'] ?? $warehouseId);
                     }
 
-                    $productId = $item->product_id;
-
-                    if ($productId) { // Skip manual items for stock tracking if not supported
-                        $product = $item->product;
-                        $ppb = $product && $product->pieces_per_box > 0 ? $product->pieces_per_box : 1;
-
-                        if (count($breakdown) > 1) {
-                            $sumAllocInput = array_sum(array_map(fn($a) => (float) ($a['qty'] ?? 0), $breakdown));
-                            foreach ($breakdown as $alloc) {
-                                $allocWhId = (int) ($alloc['wh_id'] ?? $alloc['warehouse_id'] ?? $warehouseId);
-                                $allocInputQty = (float) ($alloc['qty'] ?? 0);
-                                if ($allocWhId <= 0 || $allocInputQty <= 0) continue;
-
-                                $allocBaseQty = $sumAllocInput > 0
-                                    ? ($deliveryQty * ($allocInputQty / $sumAllocInput))
-                                    : ($allocInputQty / $dispQtyFactor);
-
-                                $this->adjustWarehouseStock($allocWhId, $productId, -$allocBaseQty, $ppb);
-
-                                $whLabel = $warehouseNames[$allocWhId] ?? ("Warehouse #{$allocWhId}");
-                                StockMovement::create([
-                                    'product_id' => $productId,
-                                    'type' => 'out',
-                                    'qty' => -$allocBaseQty,
-                                    'ref_type' => 'DELIVERY_CHALLAN',
-                                    'ref_id' => $dc->id,
-                                    'note' => "DC #{$dc->dc_number} for Sale #{$baseNo} ({$whLabel})",
-                                    'created_at' => now(),
-                                    'updated_at' => now(),
-                                ]);
-                            }
-                        } else {
-                            $this->adjustWarehouseStock($warehouseId, $productId, -$deliveryQty, $ppb);
-
-                            $whLabel = $warehouseNames[$warehouseId] ?? ("Warehouse #{$warehouseId}");
-                            StockMovement::create([
-                                'product_id' => $productId,
-                                'type' => 'out',
-                                'qty' => -$deliveryQty,
-                                'ref_type' => 'DELIVERY_CHALLAN',
-                                'ref_id' => $dc->id,
-                                'note' => "DC #{$dc->dc_number} for Sale #{$baseNo} ({$whLabel})",
-                                'created_at' => now(),
-                                'updated_at' => now(),
-                            ]);
-                        }
-                    }
-
-                    // Create DC Item (if breakdown exists and DB column not migrated yet, split rows cleanly)
-                    if (count($breakdown) > 1 && !$hasBreakdownCol) {
-                        $sumAllocInput = array_sum(array_map(fn($a) => (float) ($a['qty'] ?? 0), $breakdown));
-                        foreach ($breakdown as $alloc) {
-                            $allocWhId = (int) ($alloc['wh_id'] ?? $alloc['warehouse_id'] ?? $warehouseId);
-                            $allocInputQty = (float) ($alloc['qty'] ?? 0);
-                            if ($allocWhId <= 0 || $allocInputQty <= 0) continue;
-
-                            $allocBaseQty = $sumAllocInput > 0
-                                ? ($deliveryQty * ($allocInputQty / $sumAllocInput))
-                                : ($allocInputQty / $dispQtyFactor);
-
-                            DeliveryChallanItem::create([
-                                'delivery_challan_id' => $dc->id,
-                                'sale_item_id' => $item->id,
-                                'product_id' => $productId,
-                                'color' => $item->color,
-                                'warehouse_id' => $allocWhId,
-                                'delivered_qty' => $allocBaseQty,
-                                'boxes' => $allocInputQty,
-                                'loose_pieces' => 0,
-                                'price' => $item->price,
-                                'description' => $item->description ?? null,
-                            ]);
-                        }
-                    } else {
-                        $dcItemPayload = [
-                            'delivery_challan_id' => $dc->id,
-                            'sale_item_id' => $item->id,
-                            'product_id' => $productId,
-                            'color' => $item->color,
-                            'warehouse_id' => $warehouseId,
-                            'delivered_qty' => $deliveryQty,
-                            'boxes' => $deliveryQtyInput,
-                            'loose_pieces' => 0,
-                            'price' => $item->price,
-                            'description' => $item->description ?? null,
-                        ];
-                        if ($hasBreakdownCol) {
-                            $dcItemPayload['warehouse_breakdown'] = count($breakdown) > 1 ? json_encode($breakdown) : null;
-                        }
-                        DeliveryChallanItem::create($dcItemPayload);
-                    }
+                    $this->dispatchDeliveryLine(
+                        $dc,
+                        $baseNo,
+                        $item->id,
+                        $item->product,
+                        $deliveryQty,
+                        $deliveryQtyInput,
+                        $dispQtyFactor,
+                        $warehouseId,
+                        $breakdown,
+                        $item->color,
+                        (float) $item->price,
+                        $item->description ?? null,
+                        $hasBreakdownCol,
+                        $warehouseNames
+                    );
 
                     // Update Sale Item
                     $item->delivered_qty += $deliveryQty;
                     $item->save();
-                    $anyDelivered = true;
                 }
+            }
+
+            // Process newly added items (attach to both the Sales Order SaleItems and this Delivery Challan)
+            $addedBillAmount = 0;
+            $addedTotalPieces = 0;
+            foreach ($validNewItems as $ni) {
+                $resolved = $this->resolveNewOrderDcItem($ni, $headerWhId);
+                if (!$resolved) {
+                    continue;
+                }
+
+                $newSaleItem = new SaleItem($resolved['sale_item']);
+                $newSaleItem->sale_id = $sale->id;
+                $newSaleItem->product_name = $resolved['product_name'];
+                $newSaleItem->size_mode = $resolved['size_mode'];
+                $newSaleItem->save();
+
+                $this->dispatchDeliveryLine(
+                    $dc,
+                    $baseNo,
+                    $newSaleItem->id,
+                    $resolved['product'],
+                    $resolved['base_qty'],
+                    $resolved['dc_boxes'],
+                    $resolved['disp_factor'],
+                    $resolved['warehouse_id'],
+                    $resolved['breakdown'],
+                    $resolved['sale_item']['color'],
+                    $resolved['sale_item']['price'],
+                    $resolved['sale_item']['description'],
+                    $hasBreakdownCol,
+                    $warehouseNames
+                );
+
+                $addedBillAmount += $resolved['sale_item']['total'];
+                $addedTotalPieces += $resolved['base_qty'];
+            }
+
+            if ($addedBillAmount > 0 || $addedTotalPieces > 0) {
+                $sale->total_bill_amount = round((float) $sale->total_bill_amount + $addedBillAmount, 2);
+                $sale->total_items = (float) $sale->total_items + $addedTotalPieces;
+                if ($sale->overall_discount_type === 'percent' && (float) $sale->overall_discount_value > 0) {
+                    $sale->total_extradiscount = round(($sale->total_bill_amount * (float) $sale->overall_discount_value) / 100, 2);
+                }
+                $sale->total_net = max(0, round(
+                    ($sale->total_bill_amount - (float) ($sale->total_extradiscount ?? 0))
+                    + (float) ($sale->shipping_charges ?? 0)
+                    + (float) ($sale->cutting_charges ?? 0),
+                    2
+                ));
+                $sale->save();
             }
 
             $sale->recalculateDeliveryStatus();
@@ -378,6 +366,250 @@ class DeliveryChallanController extends Controller
             \Log::error('Delivery Challan Error: ' . $e->getMessage());
             return redirect()->back()->with('error', $e->getMessage());
         }
+    }
+
+    /**
+     * Deduct warehouse stock, log stock_movements, and persist DeliveryChallanItem row(s).
+     */
+    private function dispatchDeliveryLine(
+        DeliveryChallan $dc,
+        string $baseNo,
+        int $saleItemId,
+        ?Product $product,
+        float $deliveryQtyBase,
+        float $dcBoxesInput,
+        float $dispQtyFactor,
+        int $warehouseId,
+        array $breakdown,
+        $color,
+        float $price,
+        ?string $description,
+        bool $hasBreakdownCol,
+        $warehouseNames
+    ): void {
+        $productId = $product ? $product->id : null;
+
+        if ($productId) {
+            $ppb = $product->pieces_per_box > 0 ? $product->pieces_per_box : 1;
+
+            if (count($breakdown) > 1) {
+                $sumAllocInput = array_sum(array_map(fn($a) => (float) ($a['qty'] ?? 0), $breakdown));
+                foreach ($breakdown as $alloc) {
+                    $allocWhId = (int) ($alloc['wh_id'] ?? $alloc['warehouse_id'] ?? $warehouseId);
+                    $allocInputQty = (float) ($alloc['qty'] ?? 0);
+                    if ($allocWhId <= 0 || $allocInputQty <= 0) {
+                        continue;
+                    }
+
+                    $allocBaseQty = $sumAllocInput > 0
+                        ? ($deliveryQtyBase * ($allocInputQty / $sumAllocInput))
+                        : ($allocInputQty / $dispQtyFactor);
+
+                    $this->adjustWarehouseStock($allocWhId, $productId, -$allocBaseQty, $ppb);
+
+                    $whLabel = $warehouseNames[$allocWhId] ?? ("Warehouse #{$allocWhId}");
+                    StockMovement::create([
+                        'product_id' => $productId,
+                        'type' => 'out',
+                        'qty' => -$allocBaseQty,
+                        'ref_type' => 'DELIVERY_CHALLAN',
+                        'ref_id' => $dc->id,
+                        'note' => "DC #{$dc->dc_number} for Sale #{$baseNo} ({$whLabel})",
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+            } else {
+                $this->adjustWarehouseStock($warehouseId, $productId, -$deliveryQtyBase, $ppb);
+
+                $whLabel = $warehouseNames[$warehouseId] ?? ("Warehouse #{$warehouseId}");
+                StockMovement::create([
+                    'product_id' => $productId,
+                    'type' => 'out',
+                    'qty' => -$deliveryQtyBase,
+                    'ref_type' => 'DELIVERY_CHALLAN',
+                    'ref_id' => $dc->id,
+                    'note' => "DC #{$dc->dc_number} for Sale #{$baseNo} ({$whLabel})",
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+
+        if (count($breakdown) > 1 && !$hasBreakdownCol) {
+            $sumAllocInput = array_sum(array_map(fn($a) => (float) ($a['qty'] ?? 0), $breakdown));
+            foreach ($breakdown as $alloc) {
+                $allocWhId = (int) ($alloc['wh_id'] ?? $alloc['warehouse_id'] ?? $warehouseId);
+                $allocInputQty = (float) ($alloc['qty'] ?? 0);
+                if ($allocWhId <= 0 || $allocInputQty <= 0) {
+                    continue;
+                }
+
+                $allocBaseQty = $sumAllocInput > 0
+                    ? ($deliveryQtyBase * ($allocInputQty / $sumAllocInput))
+                    : ($allocInputQty / $dispQtyFactor);
+
+                DeliveryChallanItem::create([
+                    'delivery_challan_id' => $dc->id,
+                    'sale_item_id' => $saleItemId,
+                    'product_id' => $productId,
+                    'color' => $color,
+                    'warehouse_id' => $allocWhId,
+                    'delivered_qty' => $allocBaseQty,
+                    'boxes' => $dcBoxesInput > 0 ? $allocInputQty : 0,
+                    'loose_pieces' => 0,
+                    'price' => $price,
+                    'description' => $description,
+                ]);
+            }
+        } else {
+            $dcItemPayload = [
+                'delivery_challan_id' => $dc->id,
+                'sale_item_id' => $saleItemId,
+                'product_id' => $productId,
+                'color' => $color,
+                'warehouse_id' => $warehouseId,
+                'delivered_qty' => $deliveryQtyBase,
+                'boxes' => $dcBoxesInput,
+                'loose_pieces' => 0,
+                'price' => $price,
+                'description' => $description,
+            ];
+            if ($hasBreakdownCol) {
+                $dcItemPayload['warehouse_breakdown'] = count($breakdown) > 1 ? json_encode($breakdown) : null;
+            }
+            DeliveryChallanItem::create($dcItemPayload);
+        }
+    }
+
+    /**
+     * Resolve SaleItem and DC payload for a new item added on the create-dc page.
+     */
+    private function resolveNewOrderDcItem(array $ni, int $headerWhId): ?array
+    {
+        $product = Product::with('unit')->find((int) ($ni['product_id'] ?? 0));
+        if (!$product) {
+            return null;
+        }
+
+        $displayQty = max(0, (float) ($ni['qty'] ?? 0));
+        $looseQty = max(0, (float) ($ni['loose_qty'] ?? 0));
+        if ($displayQty <= 0 && $looseQty <= 0) {
+            return null;
+        }
+
+        $rate = max(0, (float) ($ni['price'] ?? 0));
+        $ppb = (float) ($product->pieces_per_box > 0 ? $product->pieces_per_box : 1);
+        $sizeMode = $product->size_mode ?? ($ni['size_mode'] ?? 'by_pieces');
+        $colorRaw = $ni['color'] ?? null;
+
+        $variant = [];
+        if (!empty($colorRaw)) {
+            $b64 = base64_decode((string) $colorRaw, true);
+            $decoded = $b64 !== false ? json_decode($b64, true) : null;
+            if (!is_array($decoded)) {
+                $decoded = is_string($colorRaw) ? json_decode($colorRaw, true) : $colorRaw;
+            }
+            if (is_array($decoded)) {
+                $variant = $decoded;
+            }
+        }
+
+        $vUnit = strtolower(trim($variant['unit'] ?? $ni['unit'] ?? optional($product->unit)->name ?? ''));
+        $isPcsUnit = in_array($vUnit, ['pcs', 'pc', 'piece', 'pieces']);
+        $dispFactor = 1.0;
+        $dcBoxes = 0.0;
+
+        if (in_array($sizeMode, ['by_kg', 'by_gm', 'by_meter', 'by_feet'])) {
+            if ($isPcsUnit) {
+                $wtConv = (float) ($variant['conv_factor'] ?? $ppb);
+                if ($wtConv <= 0) {
+                    $wtConv = 1;
+                }
+                $dispFactor = 1 / $wtConv;
+            } elseif (in_array($vUnit, ['in', 'inch', 'inches'])) {
+                $dispFactor = 12;
+            } elseif (in_array($vUnit, ['mm', 'millimeter', 'millimeters', 'gm', 'g'])) {
+                $dispFactor = 1000;
+            } elseif (!empty($variant['conv_factor']) && (float) $variant['conv_factor'] > 0) {
+                $dispFactor = 1 / (float) $variant['conv_factor'];
+            } else {
+                $dispFactor = (float) ($ni['disp_factor'] ?? 1);
+                if ($dispFactor <= 0) {
+                    $dispFactor = 1;
+                }
+            }
+            $baseQty = $displayQty / $dispFactor;
+            $storedQty = $displayQty;
+            $lineGross = round($displayQty * $rate, 2);
+        } elseif (in_array($sizeMode, ['by_cartons', 'by_box', 'by_size'])) {
+            if ($isPcsUnit) {
+                $baseQty = $displayQty + $looseQty;
+                $storedQty = $ppb > 0 ? ($baseQty / $ppb) : $baseQty;
+                $dcBoxes = 0.0;
+                $lineGross = round($baseQty * $rate, 2);
+            } else {
+                $baseQty = ($displayQty * $ppb) + $looseQty;
+                $storedQty = $ppb > 0 ? ($baseQty / $ppb) : $baseQty;
+                $dcBoxes = $storedQty;
+                $piecePrice = $ppb > 0 ? ($rate / $ppb) : $rate;
+                $lineGross = round(($displayQty * $rate) + ($looseQty * $piecePrice), 2);
+            }
+        } else {
+            $baseQty = $displayQty + $looseQty;
+            $storedQty = $baseQty;
+            $dcBoxes = $baseQty;
+            $lineGross = round($baseQty * $rate, 2);
+        }
+
+        if (isset($ni['discount_percent']) && $ni['discount_percent'] !== '' && $ni['discount_percent'] !== null) {
+            $discountPercent = max(0, min(100, (float) $ni['discount_percent']));
+            $discountAmt = round(($lineGross * $discountPercent) / 100, 2);
+            $discountType = 'percent';
+        } else {
+            $discountAmt = max(0, (float) ($ni['discount_amount'] ?? 0));
+            $discountPercent = $lineGross > 0 ? round((min($lineGross, $discountAmt) / $lineGross) * 100, 4) : 0;
+            $discountType = 'pkr';
+        }
+        $lineTotal = max(0, round($lineGross - $discountAmt, 2));
+
+        $whId = (int) ($ni['warehouse_id'] ?? ($headerWhId ?: 1));
+        if ($whId <= 0) {
+            $whId = 1;
+        }
+        $breakdown = $this->parseWarehouseBreakdown($ni['warehouse_breakdown'] ?? null);
+        if (count($breakdown) > 0) {
+            $whId = (int) ($breakdown[0]['wh_id'] ?? $breakdown[0]['warehouse_id'] ?? $whId);
+        }
+
+        return [
+            'product' => $product,
+            'product_name' => $product->item_name,
+            'size_mode' => $sizeMode,
+            'base_qty' => $baseQty,
+            'dc_boxes' => $dcBoxes,
+            'disp_factor' => $dispFactor,
+            'warehouse_id' => $whId,
+            'breakdown' => $breakdown,
+            'sale_item' => [
+                'warehouse_id' => $whId,
+                'warehouse_breakdown' => count($breakdown) > 1 ? json_encode($breakdown) : null,
+                'product_id' => $product->id,
+                'brand_id' => $product->brand_id,
+                'unit_id' => $product->unit_id,
+                'qty' => $storedQty,
+                'total_pieces' => $baseQty,
+                'loose_pieces' => $looseQty,
+                'price' => $rate,
+                'discount_percent' => $discountPercent,
+                'discount_amount' => $discountAmt,
+                'discount_type' => $discountType,
+                'total' => $lineTotal,
+                'color' => $colorRaw,
+                'description' => $ni['description'] ?? null,
+                'delivered_qty' => $baseQty,
+            ],
+        ];
     }
 
     public function print($id)

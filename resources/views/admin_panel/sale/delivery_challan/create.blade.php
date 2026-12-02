@@ -12,6 +12,27 @@
     .form-control:focus, .form-select:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,0.1); }
     .wh-stock-hint { font-size: 11px; color: #64748b; cursor: pointer; line-height: 1.35; }
     .wh-stock-hint:hover { color: #2563eb; }
+    #extraDcItemsTable { border: 1px solid #dee2e6 !important; }
+    #extraDcItemsTable th, #extraDcItemsTable td { border: 1px solid #dee2e6 !important; vertical-align: middle; }
+    #extraDcItemsTable .form-control, #extraDcItemsTable .form-select,
+    .extra-dc-item-row .select2-container--default .select2-selection--single {
+        border: 1px solid #ced4da !important;
+        box-shadow: none !important;
+        height: 36px !important;
+        border-radius: 6px !important;
+    }
+    .extra-dc-item-row .select2-container--default .select2-selection--single {
+        display: flex;
+        align-items: center;
+    }
+    .extra-dc-item-row .select2-container--default .select2-selection--single .select2-selection__rendered {
+        line-height: 34px !important;
+        font-size: 0.85rem !important;
+        font-weight: 500 !important;
+    }
+    .extra-dc-item-row .select2-container--default .select2-selection--single .select2-selection__arrow {
+        height: 34px !important;
+    }
 </style>
 
 <div class="container-fluid py-4">
@@ -32,7 +53,12 @@
                     </div>
                 </div>
                 <div class="card-body p-0">
-                    <form action="{{ route('sales.store_dc', $sale->id) }}" method="POST" enctype="multipart/form-data" onkeydown="return event.key != 'Enter';">
+                    @if(session('error'))
+                        <div class="alert alert-danger m-3 py-2 px-3 small fw-semibold rounded-2">
+                            <i class="fas fa-exclamation-triangle me-1"></i> {{ session('error') }}
+                        </div>
+                    @endif
+                    <form action="{{ route('sales.store_dc', $sale->id) }}" method="POST" enctype="multipart/form-data" id="createDcForm" onkeydown="return event.key != 'Enter';">
                         @csrf
                         <div class="row p-3 bg-light border-bottom m-0 g-3">
                             @php
@@ -269,6 +295,48 @@
                             </table>
                         </div>
 
+                        {{-- ADDITIONAL NEW ITEMS SECTION --}}
+                        <div class="border-top bg-white">
+                            <div class="d-flex justify-content-between align-items-center px-3 py-2 bg-light border-bottom flex-wrap gap-2">
+                                <div>
+                                    <span class="fw-bold text-dark" style="font-size: 0.85rem;">
+                                        <i class="fas fa-plus-circle text-primary me-1"></i> Additional New Items (Optional)
+                                    </span>
+                                    <small class="text-muted ms-2 d-none d-md-inline" style="font-size: 0.75rem;">
+                                        Naye items add karein jo order mein pehle se nahi the (Order aur DC dono mein include honge)
+                                    </small>
+                                </div>
+                                <div class="d-flex align-items-center gap-2">
+                                    <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-2 py-1" id="extraItemsBadge" style="display: none; font-size: 0.75rem;">
+                                        <span id="extraItemsCount">0</span> Added &bull; PKR <span id="extraItemsTotal">0.00</span>
+                                    </span>
+                                    <button type="button" class="btn btn-sm btn-primary fw-bold px-3" id="btnAddExtraDcItem">
+                                        <i class="fas fa-plus me-1"></i> Add New Item
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="table-responsive p-3 pt-2" id="extraDcItemsWrap" style="display: none;">
+                                <table class="table table-hover table-bordered align-middle mb-0" id="extraDcItemsTable" style="font-size: 0.84rem;">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th style="width: 22%;" class="fw-bold text-dark">Product</th>
+                                            <th style="width: 9%;" class="fw-bold text-dark text-center">Item Code</th>
+                                            <th style="width: 17%;" class="fw-bold text-dark">Location</th>
+                                            <th style="width: 9%;" class="fw-bold text-dark text-center">Stock</th>
+                                            <th style="width: 8%;" class="fw-bold text-dark text-center">Qty</th>
+                                            <th style="width: 12%;" class="fw-bold text-dark text-center">Description</th>
+                                            <th style="width: 9%;" class="fw-bold text-dark text-end">Price</th>
+                                            <th style="width: 6%;" class="fw-bold text-dark text-center">Disc %</th>
+                                            <th style="width: 9%;" class="fw-bold text-dark text-end">Amount</th>
+                                            <th style="width: 4%;" class="text-center"><i class="fas fa-trash text-danger"></i></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="extraDcItemsBody"></tbody>
+                                </table>
+                            </div>
+                        </div>
+
                         <div class="p-4 bg-light border-top">
                             <div class="row align-items-end">
                                 <div class="col-md-6">
@@ -367,31 +435,64 @@ $(document).ready(function() {
                 refreshRowStockBadge($row);
             }
         });
+        $('.extra-dc-item-row').each(function() {
+            const $row = $(this);
+            $row.find('.row-warehouse-select').val(whId);
+            clearRowBreakdown($row);
+            const pid = $row.find('.extra-product-id').val();
+            if (pid) {
+                loadWarehousesForExtraRow($row, pid, whId);
+            }
+        });
     });
 
     // Row warehouse change updates stock badge & clears split
-    $(document).on('change', '.row-warehouse-select', function() {
+    $(document).on('change', '.dc-item-row .row-warehouse-select', function() {
         const $row = $(this).closest('.dc-item-row');
         clearRowBreakdown($row);
         refreshRowStockBadge($row);
     });
 
-    // Open Multi-Warehouse Allocation Modal
+    $(document).on('change', '.extra-dc-item-row .row-warehouse-select', function() {
+        const $row = $(this).closest('.extra-dc-item-row');
+        clearRowBreakdown($row);
+        const cached = $row.data('product_warehouses');
+        if (cached && Array.isArray(cached)) {
+            renderExtraWarehouseState($row, cached, $(this).val());
+        } else {
+            const pid = $row.find('.extra-product-id').val();
+            if (pid) loadWarehousesForExtraRow($row, pid, $(this).val());
+        }
+    });
+
+    // Open Multi-Warehouse Allocation Modal (works for both Order DC rows and New Extra Item rows)
     $(document).on('click', '.btn-split-wh, .wh-stock-hint, .mwh-applied-badge', function() {
-        const $row = $(this).closest('.dc-item-row');
-        const pid = $row.data('product-id');
-        if (!pid) return;
-        const remaining = parseFloat($row.data('remaining')) || 0;
-        if (remaining <= 0) return;
+        const $orderRow = $(this).closest('.dc-item-row');
+        const $extraRow = $(this).closest('.extra-dc-item-row');
+        const isExtra = $extraRow.length > 0;
+        const $row = isExtra ? $extraRow : $orderRow;
+        if ($row.length === 0) return;
+
+        const pid = isExtra ? $row.find('.extra-product-id').val() : $row.data('product-id');
+        if (!pid) {
+            if (isExtra) {
+                Swal.fire({ icon: 'warning', title: 'Select Product', text: 'Pehle is row mein product select karein.' });
+            }
+            return;
+        }
+
+        const remaining = isExtra ? null : (parseFloat($row.data('remaining')) || 0);
+        if (!isExtra && remaining <= 0) return;
 
         $activeDcRow = $row;
-        const prodName = $row.data('product-name') || 'Product';
-        const prodCode = $row.data('product-code') || '—';
-        const price = parseFloat($row.data('price')) || 0;
-        const dispUnit = $row.data('disp-unit') || 'Pcs';
-        const currentQty = parseFloat($row.find('.dc-qty-input').val()) || 0;
+        const prodName = isExtra
+            ? ($row.find('.extra-product-select option:selected').text().trim() || 'Selected Product')
+            : ($row.data('product-name') || 'Product');
+        const prodCode = isExtra ? ($row.find('.extra-sku-hidden').val() || '—') : ($row.data('product-code') || '—');
+        const price = isExtra ? (parseFloat($row.find('.extra-price-input').val()) || 0) : (parseFloat($row.data('price')) || 0);
+        const dispUnit = isExtra ? ($row.find('.extra-unit-hidden').val() || 'Pcs') : ($row.data('disp-unit') || 'Pcs');
+        const currentQty = isExtra ? (parseFloat($row.find('.extra-qty-input').val()) || 0) : (parseFloat($row.find('.dc-qty-input').val()) || 0);
         const currentWhId = $row.find('.row-warehouse-select').val();
-        const warehouses = $row.data('warehouses') || [];
 
         let existingBreakdown = null;
         const rawBd = $row.find('.warehouse-breakdown-input').val();
@@ -399,62 +500,92 @@ $(document).ready(function() {
             try { existingBreakdown = JSON.parse(rawBd); } catch (e) {}
         }
 
-        const needed = currentQty > 0 ? Math.min(currentQty, remaining) : remaining;
+        const needed = isExtra ? (currentQty > 0 ? currentQty : 1) : (currentQty > 0 ? Math.min(currentQty, remaining) : remaining);
         $('#mwhProductName').text(prodName);
         $('#mwhProductCode').text(prodCode);
-        $('#mwhProductMeta').text(`Rate: Rs. ${price.toLocaleString('en-US', {minimumFractionDigits: 2})} | Remaining: ${formatQtyDisplay(remaining)} ${dispUnit}`);
-        $('#mwhTotalQty').val(needed).attr('max', remaining);
+        $('#mwhProductMeta').text(
+            isExtra
+                ? `Rate: Rs. ${price.toLocaleString('en-US', {minimumFractionDigits: 2})} | Unit: ${dispUnit.toUpperCase()}`
+                : `Rate: Rs. ${price.toLocaleString('en-US', {minimumFractionDigits: 2})} | Remaining: ${formatQtyDisplay(remaining)} ${dispUnit}`
+        );
+        if (isExtra) {
+            $('#mwhTotalQty').val(needed).removeAttr('max');
+        } else {
+            $('#mwhTotalQty').val(needed).attr('max', remaining);
+        }
         $('#mwhUnitLabel').text(dispUnit.toUpperCase());
 
-        let html = '';
-        const sortedWhs = [...warehouses].sort((a, b) => (b.is_shop || 0) - (a.is_shop || 0));
-        sortedWhs.forEach(function(wh, idx) {
-            const isShop = wh.is_shop == 1;
-            const icon = isShop ? '🏪' : '🏢';
-            const typeBadge = isShop
-                ? '<span class="badge bg-success-subtle text-success border border-success-subtle px-1" style="font-size: 0.65rem;">SHOP / STORE</span>'
-                : '<span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle px-1" style="font-size: 0.65rem;">GODOWN / WH</span>';
-            const stockVal = parseFloat(wh.stock) || 0;
-            const stockBadge = `<span class="badge ${stockVal > 0 ? 'bg-success' : 'bg-danger'} text-white fw-bold px-2 py-1" style="font-size: 0.78rem;">${formatQtyDisplay(stockVal)} ${dispUnit}</span>`;
+        const populateModalTable = function(whList) {
+            let html = '';
+            const sortedWhs = [...whList].sort((a, b) => (b.is_shop || 0) - (a.is_shop || 0));
+            const meta = isExtra ? getExtraRowMeta($row) : null;
 
-            let initVal = '';
-            if (existingBreakdown && Array.isArray(existingBreakdown)) {
-                const found = existingBreakdown.find(a => (a.wh_id == wh.warehouse_id || a.warehouse_id == wh.warehouse_id));
-                if (found && parseFloat(found.qty) > 0) initVal = parseFloat(found.qty);
-            } else if (wh.warehouse_id == currentWhId && currentQty > 0) {
-                initVal = currentQty;
-            }
+            sortedWhs.forEach(function(wh, idx) {
+                const isShop = wh.is_shop == 1;
+                const icon = isShop ? '🏪' : '🏢';
+                const typeBadge = isShop
+                    ? '<span class="badge bg-success-subtle text-success border border-success-subtle px-1" style="font-size: 0.65rem;">SHOP / STORE</span>'
+                    : '<span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle px-1" style="font-size: 0.65rem;">GODOWN / WH</span>';
+                const stockInfo = isExtra ? computeExtraWarehouseStock(wh, meta) : { val: parseFloat(wh.stock) || 0, label: `${formatQtyDisplay(parseFloat(wh.stock) || 0)} ${dispUnit}` };
+                const stockVal = stockInfo.val;
+                const stockBadge = `<span class="badge ${stockVal > 0 ? 'bg-success' : 'bg-danger'} text-white fw-bold px-2 py-1" style="font-size: 0.78rem;">${stockInfo.label}</span>`;
 
-            html += `
-                <tr>
-                    <td class="text-center text-muted small">${idx + 1}</td>
-                    <td>
-                        <div class="d-flex align-items-center gap-2">
-                            <span style="font-size: 1.05rem;">${icon}</span>
-                            <div>
-                                <strong class="text-dark d-block" style="font-size: 0.85rem;">${wh.warehouse_name}</strong>
-                                ${typeBadge}
+                let initVal = '';
+                if (existingBreakdown && Array.isArray(existingBreakdown)) {
+                    const found = existingBreakdown.find(a => (a.wh_id == wh.warehouse_id || a.warehouse_id == wh.warehouse_id));
+                    if (found && parseFloat(found.qty) > 0) initVal = parseFloat(found.qty);
+                } else if (wh.warehouse_id == currentWhId && currentQty > 0) {
+                    initVal = currentQty;
+                }
+
+                html += `
+                    <tr>
+                        <td class="text-center text-muted small">${idx + 1}</td>
+                        <td>
+                            <div class="d-flex align-items-center gap-2">
+                                <span style="font-size: 1.05rem;">${icon}</span>
+                                <div>
+                                    <strong class="text-dark d-block" style="font-size: 0.85rem;">${wh.warehouse_name}</strong>
+                                    ${typeBadge}
+                                </div>
                             </div>
-                        </div>
-                    </td>
-                    <td class="text-center">${stockBadge}</td>
-                    <td>
-                        <input type="number" step="any" min="0" class="form-control form-control-sm text-center fw-bold mwh-wh-input"
-                               data-wh-id="${wh.warehouse_id}"
-                               data-wh-name="${wh.warehouse_name}"
-                               data-wh-stock="${stockVal}"
-                               value="${initVal}"
-                               placeholder="0">
-                    </td>
-                    <td class="text-center">
-                        <button type="button" class="btn btn-xs btn-outline-secondary mwh-btn-max py-0 px-2" data-stock="${stockVal}" title="Fill available stock">Max</button>
-                    </td>
-                </tr>
-            `;
-        });
-        $('#mwhWarehousesBody').html(html);
-        updateMwhCalculation();
-        showMwhModal();
+                        </td>
+                        <td class="text-center">${stockBadge}</td>
+                        <td>
+                            <input type="number" step="any" min="0" class="form-control form-control-sm text-center fw-bold mwh-wh-input"
+                                   data-wh-id="${wh.warehouse_id}"
+                                   data-wh-name="${wh.warehouse_name}"
+                                   data-wh-stock="${stockVal}"
+                                   value="${initVal}"
+                                   placeholder="0">
+                        </td>
+                        <td class="text-center">
+                            <button type="button" class="btn btn-xs btn-outline-secondary mwh-btn-max py-0 px-2" data-stock="${stockVal}" title="Fill available stock">Max</button>
+                        </td>
+                    </tr>
+                `;
+            });
+            $('#mwhWarehousesBody').html(html);
+            updateMwhCalculation();
+            showMwhModal();
+        };
+
+        if (isExtra) {
+            const cached = $row.data('product_warehouses');
+            if (cached && Array.isArray(cached) && cached.length > 0) {
+                populateModalTable(cached);
+            } else {
+                $('#mwhWarehousesBody').html('<tr><td colspan="5" class="text-center py-3 text-muted"><i class="fas fa-spinner fa-spin me-1"></i> Loading warehouses...</td></tr>');
+                showMwhModal();
+                $.get('{{ route('warehouses.get') }}', { product_id: pid }).done(function(whs) {
+                    const validWhs = Array.isArray(whs) ? whs : [];
+                    $row.data('product_warehouses', validWhs);
+                    populateModalTable(validWhs);
+                });
+            }
+        } else {
+            populateModalTable($row.data('warehouses') || []);
+        }
     });
 
     function updateMwhCalculation() {
@@ -509,7 +640,8 @@ $(document).ready(function() {
             hideMwhModal();
             return;
         }
-        const maxRemaining = parseFloat($activeDcRow.data('remaining')) || 0;
+        const isExtra = $activeDcRow.hasClass('extra-dc-item-row');
+        const maxRemaining = isExtra ? null : (parseFloat($activeDcRow.data('remaining')) || 0);
         const allocations = [];
         let totalAllocated = 0;
 
@@ -528,15 +660,26 @@ $(document).ready(function() {
             Swal.fire({ icon: 'warning', title: 'Quantity Required', text: 'Kam az kam aik warehouse / location mein delivery quantity enter karein.' });
             return;
         }
-        if (totalAllocated > maxRemaining + 0.0001) {
+        if (!isExtra && totalAllocated > maxRemaining + 0.0001) {
             Swal.fire({ icon: 'error', title: 'Exceeds Remaining', text: `Total allocated (${formatQtyDisplay(totalAllocated)}) remaining quantity (${formatQtyDisplay(maxRemaining)}) se zyada nahi ho sakti.` });
             return;
         }
 
         const firstAlloc = allocations[0];
-        $activeDcRow.find('.row-warehouse-select').val(firstAlloc.wh_id);
-        $activeDcRow.find('.dc-qty-input').val(formatQtyDisplay(totalAllocated));
-        refreshRowStockBadge($activeDcRow);
+        if (isExtra) {
+            const cached = $activeDcRow.data('product_warehouses');
+            if (cached && Array.isArray(cached)) {
+                renderExtraWarehouseState($activeDcRow, cached, firstAlloc.wh_id);
+            } else {
+                $activeDcRow.find('.row-warehouse-select').val(firstAlloc.wh_id);
+            }
+            $activeDcRow.find('.extra-qty-input').val(formatQtyDisplay(totalAllocated));
+            calculateExtraRow($activeDcRow);
+        } else {
+            $activeDcRow.find('.row-warehouse-select').val(firstAlloc.wh_id);
+            $activeDcRow.find('.dc-qty-input').val(formatQtyDisplay(totalAllocated));
+            refreshRowStockBadge($activeDcRow);
+        }
 
         if (allocations.length > 1) {
             $activeDcRow.find('.warehouse-breakdown-input').val(JSON.stringify(allocations));
@@ -558,6 +701,452 @@ $(document).ready(function() {
         }
 
         hideMwhModal();
+    });
+
+    // ================= ADDITIONAL NEW ITEMS LOGIC =================
+    const extraWarehouseOptionsHtml = `@foreach($warehouses as $wh)<option value="{{ $wh->id }}" {{ $wh->id == $defaultHeaderWhId ? 'selected' : '' }}>{{ $wh->is_shop ? '🏪 ' : '🏢 ' }}{{ addslashes($wh->warehouse_name) }}</option>@endforeach`;
+    const saleCustomerId = {{ (int) ($sale->customer_id ?? 0) }};
+    let extraRowIdx = 0;
+
+    function getExtraRowMeta($row) {
+        const sizeMode = ($row.find('.extra-size-mode').val() || '').toLowerCase();
+        const ppb = parseFloat($row.find('.extra-pack-qty').val()) || 1;
+        let convFactor = 0;
+        let unit = ($row.find('.extra-unit-hidden').val() || '').toLowerCase();
+        const vdEncoded = $row.find('.extra-variant-data').val();
+        if (vdEncoded) {
+            try {
+                let vd;
+                try { vd = JSON.parse(atob(vdEncoded)); } catch (e) { vd = JSON.parse(vdEncoded); }
+                if (vd && typeof vd === 'object') {
+                    if (vd.unit) unit = vd.unit.toLowerCase();
+                    if (vd.conv_factor && parseFloat(vd.conv_factor) > 0) {
+                        convFactor = parseFloat(vd.conv_factor);
+                    } else if (vd.weight_per_piece && parseFloat(vd.weight_per_piece) > 0) {
+                        convFactor = parseFloat(vd.weight_per_piece) / 1000.0;
+                    }
+                }
+            } catch (ex) {}
+        }
+        return { sizeMode, ppb, convFactor, unit };
+    }
+
+    function computeExtraWarehouseStock(wh, meta) {
+        const rawBase = parseFloat(wh.stock) || 0;
+        const sm = wh.size_mode || meta.sizeMode;
+        const ppb = parseFloat(wh.ppb) || meta.ppb || 1;
+        const u = meta.unit;
+
+        if ((sm === 'by_cartons' || sm === 'by_box' || sm === 'by_size') && ppb > 1) {
+            if (u === 'pcs' || u === 'pc' || u === 'piece' || u === 'pieces') {
+                return { val: rawBase, label: formatQtyDisplay(rawBase) + ' Pcs' };
+            }
+            const sign = rawBase < 0 ? '-' : '';
+            const absVal = Math.abs(rawBase);
+            const boxes = Math.floor(absVal / ppb);
+            const loose = Math.round((absVal % ppb) * 100) / 100;
+            const disp = loose > 0 ? `${sign}${boxes}.${loose}` : `${sign}${boxes}`;
+            return { val: parseFloat(disp) || 0, label: disp + (sm === 'by_box' ? ' Box' : ' Ctn') };
+        }
+
+        if (sm === 'by_kg' || sm === 'by_gm' || sm === 'by_meter' || sm === 'by_feet') {
+            if ((u === 'pcs' || u === 'pc' || u === 'piece' || u === 'pieces') && meta.convFactor > 0) {
+                const pcs = Math.round(rawBase / meta.convFactor);
+                return { val: pcs, label: `${pcs} Pcs (${rawBase.toFixed(2)} Kg)` };
+            }
+            if (u === 'gm' || u === 'g') {
+                const gm = rawBase * 1000;
+                return { val: gm, label: formatQtyDisplay(gm) + ' Gm' };
+            }
+            if (u === 'mm') {
+                const mm = rawBase * 1000;
+                return { val: mm, label: formatQtyDisplay(mm) + ' mm' };
+            }
+            if (u === 'in' || u === 'inch' || u === 'inches') {
+                const inches = rawBase * 12;
+                return { val: inches, label: formatQtyDisplay(inches) + ' In' };
+            }
+            const unitTxt = sm === 'by_meter' ? 'Mtr' : (sm === 'by_feet' ? 'Ft' : 'Kg');
+            return { val: rawBase, label: `${formatQtyDisplay(rawBase)} ${unitTxt}` };
+        }
+
+        return { val: rawBase, label: formatQtyDisplay(rawBase) };
+    }
+
+    function renderExtraWarehouseState($row, warehouses, preferredWhId) {
+        const sortedWhs = [...warehouses].sort((a, b) => (b.is_shop || 0) - (a.is_shop || 0));
+        const meta = getExtraRowMeta($row);
+        const $sel = $row.find('.row-warehouse-select');
+        const currentSel = preferredWhId || $sel.val() || $('#warehouseSelect').val() || (sortedWhs[0] ? sortedWhs[0].warehouse_id : '');
+
+        let optsHtml = '';
+        let hintItems = [];
+        let matched = null;
+
+        sortedWhs.forEach(function(w) {
+            const info = computeExtraWarehouseStock(w, meta);
+            const icon = w.is_shop == 1 ? '🏪' : '🏢';
+            const isSelected = String(w.warehouse_id) === String(currentSel);
+            if (isSelected) matched = { w, info };
+
+            optsHtml += `<option value="${w.warehouse_id}" data-stock="${info.val}" data-label="${info.label}" ${isSelected ? 'selected' : ''}>${icon} ${w.warehouse_name} (${info.label})</option>`;
+            const shortName = (w.warehouse_name || '').replace('WAREHOUSE', 'WH').trim();
+            const colorCls = (parseFloat(w.stock) || 0) > 0 ? 'text-primary fw-bold font-monospace' : 'text-danger font-monospace';
+            hintItems.push(`${icon} ${shortName}: <span class="${colorCls}">${info.label}</span>`);
+        });
+
+        $sel.html(optsHtml);
+        if (currentSel) $sel.val(currentSel);
+        if (!matched && sortedWhs.length > 0) {
+            const firstInfo = computeExtraWarehouseStock(sortedWhs[0], meta);
+            matched = { w: sortedWhs[0], info: firstInfo };
+            $sel.val(sortedWhs[0].warehouse_id);
+        }
+
+        if (matched) {
+            $row.find('.extra-stock-display').val(matched.info.label);
+        }
+        if (sortedWhs.length > 1) {
+            $row.find('.wh-stock-hint').html(hintItems.join(' | ')).show();
+        } else {
+            $row.find('.wh-stock-hint').hide();
+        }
+    }
+
+    function loadWarehousesForExtraRow($row, productId, preferredWhId) {
+        if (!productId) return;
+        const cached = $row.data('product_warehouses');
+        if (cached && Array.isArray(cached) && cached.length > 0 && !preferredWhId) {
+            renderExtraWarehouseState($row, cached, $row.find('.row-warehouse-select').val());
+            return;
+        }
+        $.get('{{ route('warehouses.get') }}', { product_id: productId }).done(function(warehouses) {
+            const validWhs = Array.isArray(warehouses) ? warehouses : [];
+            $row.data('product_warehouses', validWhs);
+            renderExtraWarehouseState($row, validWhs, preferredWhId);
+        });
+    }
+
+    function computeExtraDispFactor(data, variantObj) {
+        const sizeMode = (data.size_mode || '').toLowerCase();
+        const ppb = parseFloat(data.pieces_per_box) || 1;
+        const vUnit = ((variantObj && variantObj.unit) || data.unit_name || '').toLowerCase().trim();
+
+        if (['by_kg', 'by_gm', 'by_meter', 'by_feet'].includes(sizeMode)) {
+            if (['pcs', 'pc', 'piece', 'pieces'].includes(vUnit)) {
+                const wtConv = parseFloat(variantObj && variantObj.conv_factor) || ppb || 1;
+                return wtConv > 0 ? (1 / wtConv) : 1;
+            }
+            if (['in', 'inch', 'inches'].includes(vUnit)) return 12;
+            if (['mm', 'millimeter', 'millimeters', 'gm', 'g'].includes(vUnit)) return 1000;
+            if (variantObj && parseFloat(variantObj.conv_factor) > 0) {
+                return 1 / parseFloat(variantObj.conv_factor);
+            }
+            return 1;
+        }
+        return 1;
+    }
+
+    function calculateExtraRow($tr) {
+        const qtyStr = ($tr.find('.extra-qty-input').val() || '').toString().trim();
+        const rawQty = parseFloat(qtyStr) || 0;
+        const price = parseFloat($tr.find('.extra-price-input').val()) || 0;
+        const disc = parseFloat($tr.find('.extra-disc-input').val()) || 0;
+        const sizeMode = ($tr.find('.extra-size-mode').val() || '').toLowerCase();
+        const u = ($tr.find('.extra-unit-hidden').val() || '').toLowerCase();
+        const isPcsUnit = ['pcs', 'pc', 'piece', 'pieces'].includes(u);
+
+        let realQty = rawQty;
+        let looseQty = 0;
+        let amount = 0;
+
+        if ((sizeMode === 'by_cartons' || sizeMode === 'by_box' || sizeMode === 'by_size') && !isPcsUnit) {
+            const packQty = parseFloat($tr.find('.extra-pack-qty').val()) || 1;
+            if (qtyStr.includes('.')) {
+                const parts = qtyStr.split('.');
+                const boxes = parseInt(parts[0]) || 0;
+                const loose = parseInt(parts[1]) || 0;
+                realQty = boxes;
+                looseQty = loose;
+                const piecePrice = packQty > 0 ? (price / packQty) : price;
+                amount = (boxes * price) + (loose * piecePrice);
+            } else {
+                realQty = rawQty;
+                looseQty = 0;
+                amount = rawQty * price;
+            }
+        } else {
+            realQty = rawQty;
+            looseQty = 0;
+            amount = rawQty * price;
+        }
+
+        if (disc > 0) {
+            amount = amount - (amount * (disc / 100));
+        }
+        if (amount < 0) amount = 0;
+
+        $tr.find('.extra-real-qty').val(realQty);
+        $tr.find('.extra-real-loose').val(looseQty);
+        $tr.find('.extra-amount-display').val(amount.toFixed(2));
+        updateExtraTotals();
+    }
+
+    function updateExtraTotals() {
+        let count = 0;
+        let grandTotal = 0;
+        $('#extraDcItemsBody tr.extra-dc-item-row').each(function() {
+            const $row = $(this);
+            const total = parseFloat($row.find('.extra-amount-display').val()) || 0;
+            count++;
+            grandTotal += total;
+        });
+
+        if (count > 0) {
+            $('#extraDcItemsWrap').show();
+            $('#extraItemsBadge').show();
+            $('#extraItemsCount').text(count);
+            $('#extraItemsTotal').text(grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+        } else {
+            $('#extraDcItemsWrap').hide();
+            $('#extraItemsBadge').hide();
+        }
+    }
+
+    function initExtraProductSelect2($el) {
+        $el.select2({
+            placeholder: 'Select Product...',
+            allowClear: true,
+            width: '100%',
+            ajax: {
+                url: '{{ route("products.ajax.search") }}',
+                dataType: 'json',
+                delay: 250,
+                data: function(params) {
+                    return { term: params.term, page: params.page || 1 };
+                },
+                processResults: function(data, params) {
+                    params.page = params.page || 1;
+                    const filtered = (data.results || []).filter(item => !item.is_set);
+                    return {
+                        results: filtered,
+                        pagination: { more: data.pagination && data.pagination.more }
+                    };
+                },
+                cache: true
+            },
+            minimumInputLength: 0,
+            escapeMarkup: function(m) { return m; },
+            templateResult: function(repo) {
+                if (repo.loading) return repo.text;
+                const stock = repo.stock !== undefined ? repo.stock : 0;
+                const sku = repo.sku || 'N/A';
+                const stockVal = parseFloat(repo.stock_pieces !== undefined ? repo.stock_pieces : repo.stock) || 0;
+                const badgeClass = stockVal > 0 ? 'bg-success' : 'bg-danger';
+                return $(`
+                    <div class="clearfix py-1">
+                        <div class="float-start">
+                            <div class="fw-bold">${repo.name || repo.text}</div>
+                            <small class="text-muted">SKU: ${sku}</small>
+                        </div>
+                        <div class="float-end text-end">
+                            <span class="badge ${badgeClass} rounded-pill px-2 py-1" style="font-size:0.75rem;">Total: ${stock}</span>
+                        </div>
+                    </div>
+                `);
+            },
+            templateSelection: function(repo) {
+                return repo.name || repo.text;
+            }
+        });
+    }
+
+    function addExtraDcItemRow() {
+        const idx = extraRowIdx++;
+        const headerWhId = $('#warehouseSelect').val() || {{ (int) $defaultHeaderWhId }};
+        const html = `
+            <tr class="extra-dc-item-row">
+                <td>
+                    <select class="form-select extra-product-select" style="width: 100%;">
+                        <option value="">Select Product...</option>
+                    </select>
+                    <input type="hidden" name="new_items[${idx}][product_id]" class="extra-product-id" value="">
+                    <input type="hidden" name="new_items[${idx}][color]" class="extra-variant-data" value="">
+                    <input type="hidden" name="new_items[${idx}][size_mode]" class="extra-size-mode" value="">
+                    <input type="hidden" name="new_items[${idx}][disp_factor]" class="extra-disp-factor" value="1">
+                    <input type="hidden" name="new_items[${idx}][unit]" class="extra-unit-hidden" value="Pcs">
+                    <input type="hidden" class="extra-pack-qty" value="1">
+                </td>
+                <td>
+                    <input type="text" class="form-control extra-sku-hidden text-center bg-light font-monospace" readonly placeholder="—" tabindex="-1">
+                </td>
+                <td class="col-wh">
+                    <div class="d-flex align-items-center gap-1">
+                        <select class="form-select form-select-sm row-warehouse-select fw-semibold" name="new_items[${idx}][warehouse_id]" style="font-size:0.75rem; flex: 1; min-width: 0;">
+                            ${extraWarehouseOptionsHtml}
+                        </select>
+                        <button type="button" class="btn btn-sm btn-outline-primary btn-split-wh px-1 py-0" title="Deliver from Multiple Locations (Shop & Warehouse)" style="height: 36px; min-width: 28px;">
+                            <i class="fas fa-boxes" style="font-size: 0.72rem;"></i>
+                        </button>
+                    </div>
+                    <input type="hidden" class="warehouse-breakdown-input" name="new_items[${idx}][warehouse_breakdown]" value="">
+                    <div class="mwh-applied-badge-wrap mt-1" style="display: none;"></div>
+                    <div class="wh-stock-hint text-muted mt-1" style="font-size: 0.65rem; line-height: 1.2; display: none; cursor: pointer;" title="Click to split across warehouses"></div>
+                </td>
+                <td>
+                    <input type="text" class="form-control extra-stock-display text-center bg-light" readonly tabindex="-1">
+                </td>
+                <td>
+                    <input type="text" class="form-control extra-qty-input text-center fw-bold" value="1">
+                    <input type="hidden" name="new_items[${idx}][qty]" class="extra-real-qty" value="1">
+                    <input type="hidden" name="new_items[${idx}][loose_qty]" class="extra-real-loose" value="0">
+                </td>
+                <td>
+                    <input type="text" name="new_items[${idx}][description]" class="form-control" placeholder="Description">
+                </td>
+                <td>
+                    <input type="number" step="any" min="0" name="new_items[${idx}][price]" class="form-control extra-price-input text-end fw-bold" value="0">
+                </td>
+                <td>
+                    <input type="number" step="any" min="0" name="new_items[${idx}][discount_percent]" class="form-control extra-disc-input text-center" value="0">
+                </td>
+                <td>
+                    <input type="text" class="form-control extra-amount-display text-end bg-light fw-bold text-primary" value="0.00" readonly tabindex="-1">
+                </td>
+                <td class="text-center">
+                    <button type="button" class="btn btn-outline-danger btn-sm rounded-circle btn-remove-extra-item" style="width: 28px; height: 28px; padding: 0;" title="Remove Row">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </td>
+            </tr>
+        `;
+
+        const $row = $(html);
+        $row.find('.row-warehouse-select').val(headerWhId);
+        $('#extraDcItemsBody').append($row);
+        calculateExtraRow($row);
+
+        const $sel = $row.find('.extra-product-select');
+        initExtraProductSelect2($sel);
+        setTimeout(() => $sel.select2('open'), 50);
+    }
+
+    $('#btnAddExtraDcItem').on('click', function() {
+        addExtraDcItemRow();
+    });
+
+    $(document).on('click', '.btn-remove-extra-item', function() {
+        $(this).closest('tr').remove();
+        updateExtraTotals();
+    });
+
+    $(document).on('keyup change', '.extra-qty-input, .extra-price-input, .extra-disc-input', function() {
+        calculateExtraRow($(this).closest('tr'));
+    });
+
+    $(document).on('select2:select', '.extra-dc-item-row .extra-product-select', function(e) {
+        const $row = $(this).closest('tr');
+        const data = e.params.data || {};
+        const val = data.id;
+
+        $row.removeData('product_warehouses');
+        clearRowBreakdown($row);
+        $row.find('.wh-stock-hint').html('').hide();
+
+        const sku = data.sku || data.item_code || '';
+        $row.find('.extra-sku-hidden').val(sku);
+        $row.find('.extra-size-mode').val(data.size_mode || 'by_pieces');
+        $row.find('.extra-pack-qty').val(data.pieces_per_box || 1);
+
+        const unitName = data.unit_name || 'Pcs';
+        $row.find('.extra-unit-hidden').val(unitName);
+
+        let realId = val;
+        let variantB64 = '';
+        let variantObj = null;
+
+        if (val && typeof val === 'string' && val.includes('|variant|')) {
+            const parts = val.split('|variant|');
+            realId = parts[0];
+            variantB64 = parts[1] || '';
+            try { variantObj = JSON.parse(atob(variantB64)); } catch (err) { variantObj = null; }
+        }
+
+        $row.find('.extra-product-id').val(realId || '');
+        $row.find('.extra-variant-data').val(variantB64);
+        $row.find('.extra-disp-factor').val(computeExtraDispFactor(data, variantObj));
+        $row.find('.extra-stock-display').val(data.stock !== undefined ? data.stock : 0);
+
+        const initialPrice = (variantObj && parseFloat(variantObj.sale_price) > 0)
+            ? parseFloat(variantObj.sale_price)
+            : (parseFloat(data.retail_price) || 0);
+        $row.find('.extra-price-input').val(initialPrice);
+        calculateExtraRow($row);
+
+        if (realId) {
+            $.get('{{ route("get-price") }}', { product_id: realId, customer_id: saleCustomerId }, function(res) {
+                if (res) {
+                    const hasVariantSalePrice = variantObj && parseFloat(variantObj.sale_price) > 0;
+                    if (!hasVariantSalePrice && res.retail_price !== undefined && parseFloat(res.retail_price) > 0) {
+                        $row.find('.extra-price-input').val(res.retail_price);
+                        calculateExtraRow($row);
+                    }
+                }
+            });
+            loadWarehousesForExtraRow($row, realId, $row.find('.row-warehouse-select').val() || $('#warehouseSelect').val());
+        }
+    });
+
+    $(document).on('select2:clear', '.extra-dc-item-row .extra-product-select', function() {
+        const $row = $(this).closest('tr');
+        $row.find('.extra-product-id, .extra-variant-data, .warehouse-breakdown-input, .extra-sku-hidden, .extra-stock-display').val('');
+        $row.find('.wh-stock-hint').html('').hide();
+        $row.find('.extra-price-input').val(0);
+        $row.find('.extra-unit-hidden').val('Pcs');
+        calculateExtraRow($row);
+    });
+
+    // Clean empty extra rows and validate quantities on submit
+    $('#createDcForm').on('submit', function(e) {
+        let hasValidDelivery = false;
+        $('.dc-qty-input').each(function() {
+            if ((parseFloat($(this).val()) || 0) > 0) {
+                hasValidDelivery = true;
+                return false;
+            }
+        });
+
+        let invalidExtra = false;
+        $('#extraDcItemsBody tr.extra-dc-item-row').each(function() {
+            const $row = $(this);
+            const pid = $row.find('.extra-product-id').val();
+            if (!pid) {
+                $row.remove();
+                return;
+            }
+            calculateExtraRow($row);
+            const q = parseFloat($row.find('.extra-real-qty').val()) || 0;
+            const l = parseFloat($row.find('.extra-real-loose').val()) || 0;
+            if (q <= 0 && l <= 0) {
+                invalidExtra = true;
+                return false;
+            }
+            hasValidDelivery = true;
+        });
+
+        if (invalidExtra) {
+            e.preventDefault();
+            $(this).find('[data-confirm="true"]').data('confirmed', '').prop('disabled', false);
+            Swal.fire({ icon: 'warning', title: 'Invalid Quantity', text: 'Har newly added item ki quantity 0 se zyada honi chahiye.' });
+            return false;
+        }
+
+        if (!hasValidDelivery) {
+            e.preventDefault();
+            $(this).find('[data-confirm="true"]').data('confirmed', '').prop('disabled', false);
+            Swal.fire({ icon: 'warning', title: 'No Items Selected', text: 'Kam az kam kisi ek order item ki delivery quantity enter karein ya New Item add karein.' });
+            return false;
+        }
     });
 });
 </script>
