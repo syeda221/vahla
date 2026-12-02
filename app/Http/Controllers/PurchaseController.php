@@ -152,9 +152,11 @@ class PurchaseController extends Controller
         // Order By
         $orderBy = $request->input('order_by', 'purchase_date');
         if ($orderBy === 'invoice_no') {
-            $query->orderBy('invoice_no', 'desc');
-        } else {
+            $query->orderBy('invoice_no', 'desc')->orderBy('id', 'desc');
+        } elseif ($orderBy === 'id') {
             $query->orderBy('id', 'desc');
+        } else {
+            $query->orderBy('purchase_date', 'desc')->orderBy('id', 'desc');
         }
 
         $Purchase = $query->get();

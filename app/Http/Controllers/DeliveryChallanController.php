@@ -719,6 +719,10 @@ class DeliveryChallanController extends Controller
                 $saleItem->save();
             }
 
+            if (!$dc->sale_id) {
+                $dc->sale_id = $sale->id;
+            }
+            $dc->invoice_id = $sale->id;
             $dc->is_invoiced = 1;
             $dc->save();
 

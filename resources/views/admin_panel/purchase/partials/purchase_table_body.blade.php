@@ -5,8 +5,11 @@
             <input type="checkbox" class="select-purchase-row" value="{{ $purchase->id }}" style="cursor: pointer; width: 16px; height: 16px; display: inline-block; vertical-align: middle; margin: 0 auto !important;">
         </td>
         <td class="fw-bold text-muted text-nowrap">#{{ $purchase->id }}</td>
-        <td class="text-nowrap">
-            {{ \Carbon\Carbon::parse($purchase->purchase_date)->format('d/m/Y') }}
+        @php
+            $purchaseDateObj = $purchase->purchase_date ? \Carbon\Carbon::parse($purchase->purchase_date) : null;
+        @endphp
+        <td class="text-nowrap" data-order="{{ $purchaseDateObj ? $purchaseDateObj->format('Ymd') : 0 }}" data-sort="{{ $purchaseDateObj ? $purchaseDateObj->format('Ymd') : 0 }}">
+            {{ $purchaseDateObj ? $purchaseDateObj->format('d/m/Y') : '-' }}
         </td>
         <td class="font-monospace text-dark text-nowrap">
             <span class="fw-bold">{{ $purchase->invoice_no }}</span>

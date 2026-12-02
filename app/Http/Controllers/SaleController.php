@@ -3672,15 +3672,84 @@ class SaleController extends Controller
                 // Do not delete parent quotation so that the original quote history remains intact.
             }
 
-            // If it's a posted direct sale / invoice, rollback stock & customer ledger / vouchers
+            $unInvoicedDcCount = 0;
+
+            // If it's a posted direct sale / invoice, rollback stock (excluding DC-dispatched items), un-invoice DCs & reverse customer ledger / vouchers
             if ($sale->sale_type !== 'quotation' && ($sale->sale_status === 'posted' || $sale->sale_type === 'direct_sale' || empty($sale->sale_type))) {
-                
+
+                $linkedDcs = DeliveryChallan::with('items')
+                    ->where(function ($q) use ($sale) {
+                        $q->where('invoice_id', $sale->id)
+                          ->orWhere('sale_id', $sale->id);
+                    })
+                    ->where(function ($q) {
+                        $q->whereNull('remarks')
+                          ->orWhere('remarks', 'not like', 'Auto-generated DC for Direct Sale%');
+                    })
+                    ->get();
+
+                if ($linkedDcs->isEmpty() && !empty($sale->invoice_no)) {
+                    $dcLedgerDesc = \App\Models\CustomerLedger::where('description', 'like', "Sale Invoice #{$sale->invoice_no} (DC #%")->value('description');
+                    if ($dcLedgerDesc && preg_match('/\(DC #([^)]+)\)/', $dcLedgerDesc, $dcMatch)) {
+                        $linkedDcs = DeliveryChallan::with('items')->where('dc_number', trim($dcMatch[1]))->get();
+                    }
+                }
+
                 // 1. Rollback stock if sale was posted
                 if ($sale->sale_status === 'posted') {
                     $movs = [];
                     $now = now();
 
-                    foreach ($sale->items as $it) {
+                    $hasLinkedDcs = $linkedDcs->isNotEmpty();
+                    $saleItemIds = $sale->items->pluck('id')->all();
+                    $mirroredSaleItemIds = [];
+                    $saleDeductedMovRemaining = [];
+
+                    if ($hasLinkedDcs) {
+                        // Direct DC items mirrored onto DeliveryChallanItem stay dispatched on the DC:
+                        // re-attribute their stock movements to direct_dc and detach sale_item_id before deleting sale_items.
+                        foreach ($linkedDcs as $ldc) {
+                            foreach ($ldc->items as $dci) {
+                                if ($dci->sale_item_id && in_array($dci->sale_item_id, $saleItemIds)) {
+                                    $mirroredSaleItemIds[] = $dci->sale_item_id;
+                                    if ($dci->product_id) {
+                                        DB::table('stock_movements')
+                                            ->where('ref_id', $sale->id)
+                                            ->whereIn('ref_type', ['sale', 'direct_sale', 'sale_invoice'])
+                                            ->where('product_id', $dci->product_id)
+                                            ->update([
+                                                'ref_type' => 'direct_dc',
+                                                'ref_id' => $ldc->id,
+                                                'note' => 'Direct DC Out: ' . $ldc->dc_number,
+                                                'updated_at' => $now,
+                                            ]);
+                                    }
+                                    $dci->sale_item_id = null;
+                                    $dci->save();
+                                }
+                            }
+                        }
+
+                        // Only items that actually deducted stock on $sale itself (e.g. extra items added to an SO DC invoice)
+                        // should be restored when deleting the invoice.
+                        $saleMovRows = DB::table('stock_movements')
+                            ->where('ref_id', $sale->id)
+                            ->whereIn('ref_type', ['sale', 'direct_sale', 'sale_invoice'])
+                            ->get();
+                        foreach ($saleMovRows as $smr) {
+                            $pKey = (int) $smr->product_id;
+                            $saleDeductedMovRemaining[$pKey] = ($saleDeductedMovRemaining[$pKey] ?? 0) + abs((float) $smr->qty);
+                        }
+                    }
+
+                    // Iterate reverse so extra items appended after DC items are matched first when capping by sale movements
+                    $itemsForRollback = $hasLinkedDcs ? $sale->items->reverse() : $sale->items;
+
+                    foreach ($itemsForRollback as $it) {
+                        if ($hasLinkedDcs && in_array($it->id, $mirroredSaleItemIds)) {
+                            continue;
+                        }
+
                         if ($it->product_set_id) {
                             $set = $it->productSet ?: \App\Models\ProductSet::with('items.product')->find($it->product_set_id);
                             if ($set && $set->items) {
@@ -3716,6 +3785,15 @@ class SaleController extends Controller
                                         $qtyDeduct = $itemSetQty * ($conv > 0 ? $conv : 1);
                                     }
 
+                                    if ($hasLinkedDcs) {
+                                        $availToRestore = (float) ($saleDeductedMovRemaining[$p->id] ?? 0);
+                                        if ($availToRestore <= 0.0001) {
+                                            continue;
+                                        }
+                                        $qtyDeduct = min($qtyDeduct, $availToRestore);
+                                        $saleDeductedMovRemaining[$p->id] = max(0, $availToRestore - $qtyDeduct);
+                                    }
+
                                     $ppb = $p->pieces_per_box > 0 ? $p->pieces_per_box : 1;
                                     $stock = WarehouseStock::where('warehouse_id', $targetWhId)->where('product_id', $p->id)->first();
                                     if ($stock) {
@@ -3742,6 +3820,15 @@ class SaleController extends Controller
                         $pid = (int) $it->product_id;
                         $itemWhId = (int) ($it->warehouse_id ?: ($sale->warehouse_id ?: 1));
                         $qtyPieces = (float) ($it->total_pieces > 0 ? $it->total_pieces : $it->qty);
+
+                        if ($hasLinkedDcs && $pid > 0) {
+                            $availToRestore = (float) ($saleDeductedMovRemaining[$pid] ?? 0);
+                            if ($availToRestore <= 0.0001) {
+                                continue;
+                            }
+                            $qtyPieces = min($qtyPieces, $availToRestore);
+                            $saleDeductedMovRemaining[$pid] = max(0, $availToRestore - $qtyPieces);
+                        }
 
                         if ($pid > 0 && $qtyPieces > 0) {
                             $itBreakdown = null;
@@ -3815,6 +3902,35 @@ class SaleController extends Controller
                     DB::table('stock_movements')->where('ref_id', $sale->id)->whereIn('ref_type', ['sale', 'direct_sale', 'sale_invoice'])->delete();
                 }
 
+                // 1b. Revert linked Delivery Challans back to un-invoiced and update parent Sales Orders
+                if ($linkedDcs->isNotEmpty()) {
+                    $parentSoIdsToRefresh = [];
+                    foreach ($linkedDcs as $ldc) {
+                        if ((int) $ldc->sale_id === (int) $sale->id) {
+                            $ldc->sale_id = null;
+                        }
+                        $ldc->is_invoiced = 0;
+                        $ldc->invoice_id = null;
+                        $ldc->save();
+                        $unInvoicedDcCount++;
+
+                        if ($ldc->sale_id) {
+                            $parentSoIdsToRefresh[$ldc->sale_id] = true;
+                        }
+                    }
+
+                    foreach (array_keys($parentSoIdsToRefresh) as $parentSoId) {
+                        $parentSo = Sale::find($parentSoId);
+                        if ($parentSo && $parentSo->sale_type === 'sales_order') {
+                            if ($parentSo->sale_status === 'posted') {
+                                $parentSo->sale_status = 'booked';
+                                $parentSo->save();
+                            }
+                            $parentSo->recalculateDeliveryStatus();
+                        }
+                    }
+                }
+
                 // 2. Reverse customer ledger / vouchers / journal entries
                 $invNo = $sale->invoice_no;
                 if (!empty($invNo)) {
@@ -3878,7 +3994,9 @@ class SaleController extends Controller
             DB::commit();
 
             $typeName = ($sale->sale_type === 'quotation') ? 'Quotation' : (($sale->sale_type === 'sales_order') ? 'Sales Order' : 'Sale Invoice');
-            $msg = "{$typeName} deleted successfully. Stock restored and customer ledger updated.";
+            $msg = $unInvoicedDcCount > 0
+                ? "{$typeName} deleted successfully. {$unInvoicedDcCount} linked Delivery Challan(s) reverted to un-invoiced and customer ledger updated."
+                : "{$typeName} deleted successfully. Stock restored and customer ledger updated.";
 
             if (request()->ajax() || request()->wantsJson()) {
                 return response()->json(['success' => true, 'message' => $msg]);
