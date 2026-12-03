@@ -311,7 +311,7 @@
 
                     if ((['by_cartons', 'by_bandal'].includes(matched.size_mode) || matched.size_mode === 'by_size') && ppb > 1) {
                         const boxes = Math.floor(matched.boxes || 0);
-                        const loose = matched.stock % ppb;
+                        const loose = Math.round((matched.stock - (boxes * ppb)) * 100) / 100;
                         disp = loose > 0 ? `${boxes}.${loose}` : boxes;
                     } else if (matched.size_mode === 'by_kg') {
                         const s = parseFloat(matched.stock) || 0;
@@ -322,11 +322,9 @@
                             disp = `${s.toFixed(2)} Kg`;
                         }
                     } else {
-                        disp = matched.stock;
+                        disp = parseFloat(matched.stock) || 0;
                     }
-                    if (!$row.find('.stock').val()) {
-                        $row.find('.stock').val(disp);
-                    }
+                    $row.find('.stock').val(disp);
                 }
             })
             .fail(function(xhr) {
@@ -1073,6 +1071,7 @@
                 $row.find('.stock').val(variantStock);
             } else {
                 $row.find('.variant-stock-value').val('');
+                $row.find('.stock').val(data.stock !== undefined ? data.stock : '');
             }
             
             loadWarehousesForProduct($row, pid);

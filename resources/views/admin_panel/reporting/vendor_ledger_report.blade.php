@@ -155,8 +155,10 @@
             border-collapse: collapse;
             margin-top: 6px;
             font-size: 12.5px;
+            border: 1.5px solid #000;
         }
         .print-table th {
+            border: 1px solid #475569;
             border-top: 2px solid #000;
             border-bottom: 2px solid #000;
             background-color: #f8fafc !important;
@@ -168,16 +170,17 @@
             white-space: nowrap;
         }
         .print-table td {
-            border-bottom: 1px solid #e2e8f0;
+            border: 1px solid #94a3b8;
             padding: 8px 7px;
             line-height: 1.45;
             vertical-align: middle;
         }
         .print-table tr.print-opening-row td {
             background-color: #f8fafc !important;
-            border-bottom: 1.5px solid #cbd5e1;
+            border-bottom: 1.5px solid #64748b;
         }
         .print-table tr.print-total-row td {
+            border: 1px solid #475569;
             border-top: 1.5px solid #000 !important;
             border-bottom: 2px solid #000 !important;
             background-color: #f8fafc !important;
