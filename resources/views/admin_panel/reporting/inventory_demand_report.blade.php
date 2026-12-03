@@ -789,23 +789,38 @@
                 return;
             }
 
-            var csvContent = "data:text/csv;charset=utf-8,";
-            csvContent += "SR#,CODE,ITEM,CATEGORY,COMPANY,STOCK,PURCHASE PRICE,MIN QTY,REQUIRED QTY,COST AMOUNT\n";
+            var escapeCsv = function(val) {
+                var str = (val === null || val === undefined) ? '' : String(val);
+                return '"' + str.replace(/"/g, '""') + '"';
+            };
+
+            var lines = [];
+            lines.push(['SR#', 'CODE', 'ITEM', 'CATEGORY', 'COMPANY', 'STOCK', 'PURCHASE PRICE', 'MIN QTY', 'REQUIRED QTY', 'COST AMOUNT'].join(','));
 
             reportData.forEach(function(row, idx) {
-                var cleanName = '"' + (row.item_name || '').replace(/"/g, '""') + '"';
-                var cleanCat  = '"' + (row.category || '').replace(/"/g, '""') + '"';
-                var cleanComp = '"' + (row.company || '').replace(/"/g, '""') + '"';
-                csvContent += `${idx + 1},${row.code},${cleanName},${cleanCat},${cleanComp},${row.stock},${row.p_price},${row.min_qty},${row.req_qty},${row.cost_amount}\n`;
+                lines.push([
+                    idx + 1,
+                    escapeCsv(row.code),
+                    escapeCsv(row.item_name),
+                    escapeCsv(row.category),
+                    escapeCsv(row.company),
+                    escapeCsv(row.formatted_stock || row.stock),
+                    row.p_price ?? 0,
+                    escapeCsv(row.formatted_min_qty || row.min_qty),
+                    escapeCsv(row.formatted_req_qty || row.req_qty),
+                    row.cost_amount ?? 0
+                ].join(','));
             });
 
-            var encodedUri = encodeURI(csvContent);
+            var blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: 'text/csv;charset=utf-8;' });
+            var url = URL.createObjectURL(blob);
             var link = document.createElement("a");
-            link.setAttribute("href", encodedUri);
-            link.setAttribute("download", `Inventory_Demand_Report_${new Date().toISOString().slice(0,10)}.csv`);
+            link.href = url;
+            link.download = `Inventory_Demand_Report_${new Date().toISOString().slice(0,10)}.csv`;
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
+            setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
         });
 
         window.addEventListener('beforeprint', function() {

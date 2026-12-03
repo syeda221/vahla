@@ -94,8 +94,21 @@
         color: #ffffff !important;
         font-size: .75rem;
         font-weight: 700;
-        padding: 9px 10px;
+        padding: 11px 14px;
         border-bottom: 2px solid #334155;
+        white-space: nowrap;
+    }
+    .report-table tbody td {
+        padding: 10px 14px;
+        vertical-align: middle;
+        line-height: 1.45;
+    }
+    .report-table tbody tr.ledger-total-row td {
+        border-top: 2px solid #cbd5e1;
+        padding: 11px 14px;
+    }
+    .report-table .num-col {
+        font-variant-numeric: tabular-nums;
         white-space: nowrap;
     }
 
@@ -108,18 +121,77 @@
         font-weight: bold;
     }
 
+    @page {
+        margin: 12mm 10mm;
+    }
+
     @media print {
-        body { background: #ffffff !important; font-size: 12px; color: #000; margin: 0; padding: 0; }
+        body {
+            background: #ffffff !important;
+            font-size: 11px;
+            color: #111827;
+            margin: 0;
+            padding: 0;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
         .no-print, .rt_nav_header, header, .sidebar, .navbar, footer, #ledgerFormDesk, #ledgerFormMob, .summary-pill-bar, #ledgerHeader, .sale-table-wrap, #ledgerMobileContainer, .d-md-none.no-print { display: none !important; }
         .sale-report-container { padding: 0 !important; background: #fff !important; min-height: auto; }
         .card { border: none !important; box-shadow: none !important; margin: 0 !important; padding: 0 !important; }
-        .print-container { display: block !important; width: 100%; }
-        
-        .print-table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-        .print-table th { border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 8px 4px; font-weight: bold; text-align: center; }
-        .print-table td { border-bottom: 1px solid #eaeaea; padding: 6px 4px; text-align: center; }
-        .print-table tr:last-child td { border-bottom: 2px solid #000; }
+        .print-container { display: block !important; width: 100%; padding: 4px 6px; }
+        .print-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 14px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #cbd5e1;
+            font-size: 11px;
+            line-height: 1.6;
+        }
+
+        .print-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 6px;
+            font-size: 11px;
+        }
+        .print-table th {
+            border-top: 2px solid #000;
+            border-bottom: 2px solid #000;
+            background-color: #f8fafc !important;
+            padding: 9px 8px;
+            font-weight: 700;
+            font-size: 11px;
+            line-height: 1.35;
+            vertical-align: middle;
+            white-space: nowrap;
+        }
+        .print-table td {
+            border-bottom: 1px solid #e2e8f0;
+            padding: 8px 8px;
+            line-height: 1.45;
+            vertical-align: middle;
+        }
+        .print-table tr.print-opening-row td {
+            background-color: #f8fafc !important;
+            border-bottom: 1.5px solid #cbd5e1;
+        }
+        .print-table tr.print-total-row td {
+            border-top: 1.5px solid #000 !important;
+            border-bottom: 2px solid #000 !important;
+            background-color: #f8fafc !important;
+            padding: 9px 8px;
+        }
+        .print-table .num-col {
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+        .print-table .date-col {
+            white-space: nowrap;
+        }
         .text-left { text-align: left !important; }
+        .text-center { text-align: center !important; }
         .text-right { text-align: right !important; }
         .fw-bold { font-weight: bold !important; }
     }
@@ -360,13 +432,13 @@
                     <table class="table table-bordered table-hover align-middle mb-0 report-table">
                         <thead>
                             <tr>
-                                <th style="width: 10%;">Date</th>
-                                <th style="width: 12%;">Ref / Invoice</th>
-                                <th style="width: 18%;">Customer</th>
-                                <th>Description</th>
-                                <th style="width: 12%;">Debit (Dr)</th>
-                                <th style="width: 12%;">Credit (Cr)</th>
-                                <th style="width: 14%;">Balance</th>
+                                <th class="text-center" style="width: 10%;">Date</th>
+                                <th class="text-center" style="width: 12%;">Ref / Invoice</th>
+                                <th class="text-start" style="width: 18%;">Customer</th>
+                                <th class="text-start">Description</th>
+                                <th class="text-end" style="width: 12%;">Debit (Dr)</th>
+                                <th class="text-end" style="width: 12%;">Credit (Cr)</th>
+                                <th class="text-end" style="width: 14%;">Balance</th>
                             </tr>
                         </thead>
                         <tbody id="ledgerBody"></tbody>
@@ -380,15 +452,25 @@
         </div>
 
         {{-- PRINT ONLY CONTAINER --}}
+        @php
+            $companyPhone = trim((string) \App\Models\Setting::get('company_phone', '+92 3216293333 | +92 300 7995500'));
+            $companyWebsite = trim((string) \App\Models\Setting::get('company_website', 'whitediamondpack.com'));
+        @endphp
         <div class="d-none print-container">
-            <div style="text-align: center; margin-bottom: 15px;">
-                <h2 style="font-weight: 900; margin: 0; font-size: 20px; text-transform: uppercase;">{{ \App\Models\Setting::get('company_name', 'WHITE DIAMOND (PACKAGES PRIVATE LIMITED)') }}</h2>
-                <p style="margin: 0; font-size: 11px;">{{ \App\Models\Setting::get('company_address', 'Hanif Garden Dry Port Road Near Soha Mall Faisalabad') }}</p>
-                <p style="margin: 0; font-size: 11px;">Tel: {{ \App\Models\Setting::get('company_phone', '+92 3216293333 | +92 300 7995500') }} | Web: {{ \App\Models\Setting::get('company_website', 'whitediamondpack.com') }}</p>
-                <h5 style="font-weight: 800; margin-top: 15px; margin-bottom: 5px; text-transform: uppercase;">CUSTOMER LEDGER</h5>
+            <div style="text-align: center; margin-bottom: 14px;">
+                <h2 style="font-weight: 900; margin: 0 0 3px 0; font-size: 20px; text-transform: uppercase;">{{ \App\Models\Setting::get('company_name', 'WHITE DIAMOND (PACKAGES PRIVATE LIMITED)') }}</h2>
+                <p style="margin: 0 0 2px 0; font-size: 11px;">{{ \App\Models\Setting::get('company_address', 'Hanif Garden Dry Port Road Near Soha Mall Faisalabad') }}</p>
+                @if($companyPhone !== '' || $companyWebsite !== '')
+                    <p style="margin: 0; font-size: 11px;">
+                        @if($companyPhone !== '')Tel: {{ $companyPhone }}@endif
+                        @if($companyPhone !== '' && $companyWebsite !== '') | @endif
+                        @if($companyWebsite !== '')Web: {{ $companyWebsite }}@endif
+                    </p>
+                @endif
+                <h5 style="font-weight: 800; margin-top: 12px; margin-bottom: 4px; font-size: 14px; letter-spacing: 0.6px; text-transform: uppercase;">CUSTOMER LEDGER</h5>
             </div>
 
-            <div style="display: flex; justify-content: space-between; margin-bottom: 15px; font-size: 11px;">
+            <div class="print-meta">
                 <div style="font-weight: bold;">
                     Account No : - <br>
                     <span id="printCustName" style="text-transform: uppercase; font-size: 12px;">ALL CUSTOMERS</span>
@@ -403,12 +485,12 @@
             <table class="print-table">
                 <thead>
                     <tr>
-                        <th class="text-left" style="width: 10%;">Date</th>
+                        <th class="text-left" style="width: 12%;">Date</th>
                         <th class="text-left" style="width: 15%;">Type</th>
-                        <th class="text-left" style="width: 14%;">Invoice No.</th>
-                        <th class="text-left" style="width: 25%;">Details</th>
-                        <th class="text-right" style="width: 12%;">Debit</th>
-                        <th class="text-right" style="width: 12%;">Credit</th>
+                        <th class="text-left" style="width: 11%;">Invoice No.</th>
+                        <th class="text-left" style="width: 28%;">Details</th>
+                        <th class="text-right" style="width: 11%;">Debit</th>
+                        <th class="text-right" style="width: 11%;">Credit</th>
                         <th class="text-right" style="width: 12%;">Balance</th>
                     </tr>
                 </thead>
@@ -561,8 +643,10 @@
                     let totalCredit = 0;
                     let lastBalance = parseFloat(res.opening_balance);
 
+                    let fmtMoney = (n) => parseFloat(n || 0).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+
                     // Update Top Metrics (Desktop & Mobile)
-                    let formattedOpening = 'Rs ' + lastBalance.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+                    let formattedOpening = 'Rs ' + fmtMoney(lastBalance);
                     $('#pillOpeningBalance, #mobPillOpeningBalance').text(formattedOpening);
 
                     // Desktop Opening Row
@@ -570,12 +654,12 @@
                         <tr class="bg-light fw-bold">
                             <td class="text-center">-</td>
                             <td class="text-center">-</td>
-                            <td class="text-center">-</td>
+                            <td class="text-start">-</td>
                             <td class="text-start">Opening Balance (B/F)</td>
-                            <td class="text-end">-</td>
-                            <td class="text-end">-</td>
-                            <td class="text-end text-dark">
-                                Rs ${lastBalance.toLocaleString(undefined, {minimumFractionDigits: 2})} 
+                            <td class="text-end num-col">-</td>
+                            <td class="text-end num-col">-</td>
+                            <td class="text-end num-col text-dark">
+                                Rs ${fmtMoney(lastBalance)}
                             </td>
                         </tr>
                     `;
@@ -584,7 +668,7 @@
                         <div class="mob-card p-2.5 p-2 mb-2 bg-light">
                             <div class="d-flex justify-content-between align-items-center">
                                 <strong class="text-dark" style="font-size: 12.5px;">Opening Balance (B/F)</strong>
-                                <strong class="text-dark" style="font-size: 13px;">Rs ${lastBalance.toLocaleString(undefined, {minimumFractionDigits: 2})}</strong>
+                                <strong class="text-dark" style="font-size: 13px;">Rs ${fmtMoney(lastBalance)}</strong>
                             </div>
                         </div>
                     `;
@@ -613,12 +697,12 @@
                             <tr>
                                 <td class="text-center small text-nowrap">${t.date}</td>
                                 <td class="text-center">${invoiceBadge}</td>
-                                <td class="fw-bold text-dark">${custName}</td>
+                                <td class="fw-bold text-dark text-start">${custName}</td>
                                 <td class="text-start">${t.description}</td>
-                                <td class="text-end text-danger fw-semibold">${debit > 0 ? 'Rs ' + debit.toLocaleString(undefined, {minimumFractionDigits: 2}) : '-'}</td>
-                                <td class="text-end text-success fw-semibold">${credit > 0 ? 'Rs ' + credit.toLocaleString(undefined, {minimumFractionDigits: 2}) : '-'}</td>
-                                <td class="text-end fw-bold ${balClass}">
-                                    Rs ${Math.abs(lastBalance).toLocaleString(undefined, {minimumFractionDigits: 2})} 
+                                <td class="text-end num-col text-danger fw-semibold">${debit > 0 ? 'Rs ' + fmtMoney(debit) : '-'}</td>
+                                <td class="text-end num-col text-success fw-semibold">${credit > 0 ? 'Rs ' + fmtMoney(credit) : '-'}</td>
+                                <td class="text-end num-col fw-bold ${balClass}">
+                                    Rs ${fmtMoney(Math.abs(lastBalance))}
                                     <small class="text-muted" style="font-size:0.75em">${balLabel}</small>
                                 </td>
                             </tr>
@@ -639,15 +723,15 @@
                                     <div class="row g-1 text-center" style="font-size: 11px;">
                                         <div class="col-4 border-end">
                                             <span class="text-muted d-block" style="font-size: 10px;">Debit (Dr)</span>
-                                            <strong class="text-danger">${debit > 0 ? 'Rs ' + debit.toLocaleString(undefined, {minimumFractionDigits: 2}) : '-'}</strong>
+                                            <strong class="text-danger">${debit > 0 ? 'Rs ' + fmtMoney(debit) : '-'}</strong>
                                         </div>
                                         <div class="col-4 border-end">
                                             <span class="text-muted d-block" style="font-size: 10px;">Credit (Cr)</span>
-                                            <strong class="text-success">${credit > 0 ? 'Rs ' + credit.toLocaleString(undefined, {minimumFractionDigits: 2}) : '-'}</strong>
+                                            <strong class="text-success">${credit > 0 ? 'Rs ' + fmtMoney(credit) : '-'}</strong>
                                         </div>
                                         <div class="col-4">
                                             <span class="text-muted d-block" style="font-size: 10px;">Balance</span>
-                                            <strong class="${balClass}">Rs ${Math.abs(lastBalance).toLocaleString(undefined, {minimumFractionDigits: 2})} <small>${balLabel}</small></strong>
+                                            <strong class="${balClass}">Rs ${fmtMoney(Math.abs(lastBalance))} <small>${balLabel}</small></strong>
                                         </div>
                                     </div>
                                 </div>
@@ -657,11 +741,11 @@
 
                     // Totals Row
                     html += `
-                        <tr class="fw-bold bg-light">
+                        <tr class="fw-bold bg-light ledger-total-row">
                             <td colspan="4" class="text-end text-dark">Totals:</td>
-                            <td class="text-end text-danger">Rs ${totalDebit.toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
-                            <td class="text-end text-success">Rs ${totalCredit.toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
-                            <td class="text-end ${lastBalance >= 0 ? 'balance-positive' : 'balance-negative'}">Rs ${Math.abs(lastBalance).toLocaleString(undefined, {minimumFractionDigits: 2})} ${lastBalance >= 0 ? 'Dr' : 'Cr'}</td>
+                            <td class="text-end num-col text-danger">Rs ${fmtMoney(totalDebit)}</td>
+                            <td class="text-end num-col text-success">Rs ${fmtMoney(totalCredit)}</td>
+                            <td class="text-end num-col ${lastBalance >= 0 ? 'balance-positive' : 'balance-negative'}">Rs ${fmtMoney(Math.abs(lastBalance))} ${lastBalance >= 0 ? 'Dr' : 'Cr'}</td>
                         </tr>
                     `;
 
@@ -669,9 +753,9 @@
                     $("#ledgerMobileContainer").html(mobHtml);
 
                     // Update Top Summary Pills (Desktop & Mobile)
-                    let formattedDebit   = 'Rs ' + totalDebit.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-                    let formattedCredit  = 'Rs ' + totalCredit.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-                    let formattedClosing = 'Rs ' + Math.abs(lastBalance).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + (lastBalance >= 0 ? 'Dr' : 'Cr');
+                    let formattedDebit   = 'Rs ' + fmtMoney(totalDebit);
+                    let formattedCredit  = 'Rs ' + fmtMoney(totalCredit);
+                    let formattedClosing = 'Rs ' + fmtMoney(Math.abs(lastBalance)) + ' ' + (lastBalance >= 0 ? 'Dr' : 'Cr');
 
                     $('#pillTotalDebit, #mobPillTotalDebit').text(formattedDebit);
                     $('#pillTotalCredit, #mobPillTotalCredit').text(formattedCredit);
@@ -680,17 +764,17 @@
                     // --- POPULATE PRINT LAYOUT ---
                     $('#printCustName').text(res.customer.customer_name);
                     $('#printDateRangeVal').text(displayStart + ' to ' + displayEnd);
-                    $('#printTotalDueVal').text(lastBalance.toLocaleString(undefined, {minimumFractionDigits: 2}));
+                    $('#printTotalDueVal').text(fmtMoney(lastBalance));
 
                     let printHtml = `
-                        <tr>
-                            <td class="text-left fw-bold">-</td>
+                        <tr class="print-opening-row">
+                            <td class="text-left date-col fw-bold">-</td>
                             <td class="text-left fw-bold">Opening Balance</td>
-                            <td class="text-center fw-bold">-</td>
+                            <td class="text-left fw-bold">-</td>
                             <td class="text-left fw-bold">Opening Balance (B/F)</td>
-                            <td class="text-right fw-bold">-</td>
-                            <td class="text-right fw-bold">-</td>
-                            <td class="text-right fw-bold">${parseFloat(res.opening_balance).toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
+                            <td class="text-right num-col fw-bold">-</td>
+                            <td class="text-right num-col fw-bold">-</td>
+                            <td class="text-right num-col fw-bold">${fmtMoney(res.opening_balance)}</td>
                         </tr>
                     `;
 
@@ -705,6 +789,8 @@
                         
                         if (refDesc.toLowerCase().includes('payment') || refDesc.toLowerCase().includes('receipt')) {
                             type = 'Payment Received';
+                        } else if (refDesc.toLowerCase().includes('sale return')) {
+                            type = 'Sale Return';
                         } else if (refDesc.toLowerCase().includes('sale invoice')) {
                             type = 'Sale Invoice';
                         }
@@ -729,23 +815,23 @@
 
                         printHtml += `
                             <tr>
-                                <td class="text-left">${dStr}</td>
+                                <td class="text-left date-col">${dStr}</td>
                                 <td class="text-left">${type}</td>
                                 <td class="text-left font-monospace">${invNo}</td>
                                 <td class="text-left">${refDesc}</td>
-                                <td class="text-right">${debit > 0 ? debit.toLocaleString(undefined, {minimumFractionDigits: 2}) : '-'}</td>
-                                <td class="text-right">${credit > 0 ? credit.toLocaleString(undefined, {minimumFractionDigits: 2}) : '-'}</td>
-                                <td class="text-right">${bal.toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
+                                <td class="text-right num-col">${debit > 0 ? fmtMoney(debit) : '-'}</td>
+                                <td class="text-right num-col">${credit > 0 ? fmtMoney(credit) : '-'}</td>
+                                <td class="text-right num-col">${fmtMoney(bal)}</td>
                             </tr>
                         `;
                     });
 
                     printHtml += `
-                        <tr>
+                        <tr class="print-total-row">
                             <td colspan="4" class="text-right fw-bold">Total:</td>
-                            <td class="text-right fw-bold">${totalDebit.toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
-                            <td class="text-right fw-bold">${totalCredit.toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
-                            <td class="text-right fw-bold">${lastBalance.toLocaleString(undefined, {minimumFractionDigits: 2})}</td>
+                            <td class="text-right num-col fw-bold">${fmtMoney(totalDebit)}</td>
+                            <td class="text-right num-col fw-bold">${fmtMoney(totalCredit)}</td>
+                            <td class="text-right num-col fw-bold">${fmtMoney(lastBalance)}</td>
                         </tr>
                     `;
                     $('#printLedgerBody').html(printHtml);

@@ -569,7 +569,7 @@
                 <a href="{{ route('products.template') }}" class="btn-hdr btn-hdr-outline" title="Download blank CSV template">
                     <i class="fas fa-file-csv"></i> Template
                 </a>
-                <a href="{{ route('products.export') }}" class="btn-hdr btn-hdr-success" title="Export all products to CSV">
+                <a href="{{ route('products.export', request()->query()) }}" id="exportCsvBtn" class="btn-hdr btn-hdr-success" title="Export filtered products to CSV">
                     <i class="fas fa-file-download"></i> Export CSV
                 </a>
                 @if (auth()->user()->can('products.create') || auth()->user()->email === 'admin@admin.com')
@@ -995,8 +995,8 @@
                     <div class="form-group mb-3">
                         <label class="fw-bold">Import Mode</label>
                         <select name="import_mode" class="form-select form-control" required>
-                            <option value="create">Create (Add new products &amp; variants)</option>
-                            <option value="update_only">Update Only (Update existing variants only)</option>
+                            <option value="create">Create (Add new products &amp; update existing)</option>
+                            <option value="update_only">Update Only (Update existing products only)</option>
                         </select>
                     </div>
                     <div class="form-group mb-3">
@@ -1076,6 +1076,14 @@
 @section('js')
 <script>
 $(document).ready(function () {
+
+    // ── Export CSV with active filters ──
+    $('#exportCsvBtn').on('click', function (e) {
+        e.preventDefault();
+        const baseUrl = "{{ route('products.export') }}";
+        const params = $('#filterForm').serialize();
+        window.location.href = params ? (baseUrl + '?' + params) : baseUrl;
+    });
 
     // ── Open Import Modal ──
     $('#openImportModalBtn').on('click', function () {

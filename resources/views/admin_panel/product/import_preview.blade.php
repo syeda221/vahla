@@ -14,7 +14,7 @@
                     @if(count($payload['products']) > 0)
                     <form action="{{ route('products.import.confirm') }}" method="POST" class="d-inline">
                         @csrf
-                        <button type="submit" class="btn btn-success btn-sm"><i class="las la-check"></i> Confirm & Import</button>
+                        <button type="submit" class="btn btn-success btn-sm"><i class="las la-check"></i> Confirm &amp; Import</button>
                     </form>
                     @endif
                 </div>
@@ -24,7 +24,7 @@
 
     <div class="content">
         <div class="container-fluid">
-            
+
             <div class="row">
                 <div class="col-md-3 col-sm-6 col-12">
                     <div class="info-box shadow-sm">
@@ -46,10 +46,10 @@
                 </div>
                 <div class="col-md-3 col-sm-6 col-12">
                     <div class="info-box shadow-sm">
-                        <span class="info-box-icon bg-warning"><i class="las la-tags"></i></span>
+                        <span class="info-box-icon bg-warning"><i class="las la-ban"></i></span>
                         <div class="info-box-content">
-                            <span class="info-box-text">Variants to Process</span>
-                            <span class="info-box-number">{{ $payload['preview_stats']['variants_create'] + $payload['preview_stats']['variants_update'] }}</span>
+                            <span class="info-box-text">Skipped / Ignored</span>
+                            <span class="info-box-number">{{ $payload['preview_stats']['ignored'] ?? 0 }}</span>
                         </div>
                     </div>
                 </div>
@@ -97,8 +97,15 @@
                         <thead class="bg-light">
                             <tr>
                                 <th>Ref / Status</th>
-                                <th>Name / Master Data</th>
-                                <th>Variants</th>
+                                <th>Product Name</th>
+                                <th>Category / Brand</th>
+                                <th>Unit</th>
+                                <th class="text-end">Pcs/Box</th>
+                                <th class="text-end">Stock</th>
+                                <th class="text-end">Purch Price</th>
+                                <th class="text-end">Sale Price</th>
+                                <th class="text-end">Wholesale</th>
+                                <th>Barcode</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -115,38 +122,24 @@
                                             <span class="badge bg-success">Create</span>
                                         @endif
                                     </td>
+                                    <td class="fw-bold">{{ $pData['name'] }}</td>
                                     <td>
-                                        <strong>{{ $pData['name'] }}</strong><br>
                                         <small class="text-muted">
-                                            Cat: {{ $pData['category'] ?? '-' }} | Brand: {{ $pData['brand'] ?? '-' }}
+                                            Cat: {{ $pData['category'] ?: '-' }}<br>
+                                            Brand: {{ $pData['brand'] ?: '-' }}
                                         </small>
                                     </td>
-                                    <td class="p-0">
-                                        <table class="table table-sm table-borderless mb-0">
-                                            <thead class="bg-light text-muted" style="font-size:0.75rem;">
-                                                <tr>
-                                                    <th>Variant Name</th>
-                                                    <th>Size/Color</th>
-                                                    <th>Stock</th>
-                                                    <th>Price</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                @foreach($pData['variants'] as $v)
-                                                <tr>
-                                                    <td>{{ $v['name'] }}</td>
-                                                    <td>{{ $v['size'] }} / {{ $v['color'] }}</td>
-                                                    <td>{{ $v['stock'] }}</td>
-                                                    <td>{{ $v['sale_price'] }}</td>
-                                                </tr>
-                                                @endforeach
-                                            </tbody>
-                                        </table>
-                                    </td>
+                                    <td>{{ $pData['size_mode'] ?? 'by_pieces' }}</td>
+                                    <td class="text-end">{{ $pData['pcs_per_carton'] ?? 1 }}</td>
+                                    <td class="text-end fw-bold">{{ $pData['stock'] ?? 0 }}</td>
+                                    <td class="text-end">{{ number_format((float)($pData['purch_price'] ?? 0), 2) }}</td>
+                                    <td class="text-end fw-bold text-success">{{ number_format((float)($pData['sale_price'] ?? 0), 2) }}</td>
+                                    <td class="text-end">{{ number_format((float)($pData['wholesale_price'] ?? 0), 2) }}</td>
+                                    <td><code>{{ $pData['barcode'] ?: 'Auto' }}</code></td>
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="3" class="text-center py-4">No valid data found to import.</td>
+                                    <td colspan="10" class="text-center py-4">No valid data found to import.</td>
                                 </tr>
                             @endforelse
                         </tbody>
