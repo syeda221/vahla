@@ -83,7 +83,7 @@
         background: #ffffff;
     }
     .report-table {
-        font-size: .78rem;
+        font-size: .85rem;
         margin-bottom: 0;
     }
     .report-table thead th {
@@ -92,7 +92,7 @@
         z-index: 10;
         background-color: #1e293b !important;
         color: #ffffff !important;
-        font-size: .75rem;
+        font-size: .82rem;
         font-weight: 700;
         padding: 11px 14px;
         border-bottom: 2px solid #334155;
@@ -128,7 +128,7 @@
     @media print {
         body {
             background: #ffffff !important;
-            font-size: 11px;
+            font-size: 12.5px;
             color: #111827;
             margin: 0;
             padding: 0;
@@ -146,7 +146,7 @@
             margin-bottom: 14px;
             padding-bottom: 8px;
             border-bottom: 1px solid #cbd5e1;
-            font-size: 11px;
+            font-size: 12.5px;
             line-height: 1.6;
         }
 
@@ -154,7 +154,7 @@
             width: 100%;
             border-collapse: collapse;
             margin-top: 6px;
-            font-size: 11px;
+            font-size: 12.5px;
         }
         .print-table th {
             border-top: 2px solid #000;
@@ -162,7 +162,7 @@
             background-color: #f8fafc !important;
             padding: 9px 7px;
             font-weight: 700;
-            font-size: 11px;
+            font-size: 12.5px;
             line-height: 1.35;
             vertical-align: middle;
             white-space: nowrap;
@@ -438,22 +438,22 @@
         @endphp
         <div class="d-none print-container">
             <div style="text-align: center; margin-bottom: 14px;">
-                <h2 style="font-weight: 900; margin: 0 0 3px 0; font-size: 20px; text-transform: uppercase;">{{ \App\Models\Setting::get('company_name', 'WHITE DIAMOND (PACKAGES PRIVATE LIMITED)') }}</h2>
-                <p style="margin: 0 0 2px 0; font-size: 11px;">{{ \App\Models\Setting::get('company_address', 'Hanif Garden Dry Port Road Near Soha Mall Faisalabad') }}</p>
+                <h2 style="font-weight: 900; margin: 0 0 3px 0; font-size: 22px; text-transform: uppercase;">{{ \App\Models\Setting::get('company_name', 'WHITE DIAMOND (PACKAGES PRIVATE LIMITED)') }}</h2>
+                <p style="margin: 0 0 2px 0; font-size: 12px;">{{ \App\Models\Setting::get('company_address', 'Hanif Garden Dry Port Road Near Soha Mall Faisalabad') }}</p>
                 @if($companyPhone !== '' || $companyWebsite !== '')
-                    <p style="margin: 0; font-size: 11px;">
+                    <p style="margin: 0; font-size: 12px;">
                         @if($companyPhone !== '')Tel: {{ $companyPhone }}@endif
                         @if($companyPhone !== '' && $companyWebsite !== '') | @endif
                         @if($companyWebsite !== '')Web: {{ $companyWebsite }}@endif
                     </p>
                 @endif
-                <h5 style="font-weight: 800; margin-top: 12px; margin-bottom: 4px; font-size: 14px; letter-spacing: 0.6px; text-transform: uppercase;">VENDOR LEDGER</h5>
+                <h5 style="font-weight: 800; margin-top: 12px; margin-bottom: 4px; font-size: 15px; letter-spacing: 0.6px; text-transform: uppercase;">VENDOR LEDGER</h5>
             </div>
 
             <div class="print-meta">
                 <div style="font-weight: bold;">
                     Account No : - <br>
-                    <span id="printVendName" style="text-transform: uppercase; font-size: 12px;">ALL VENDORS</span>
+                    <span id="printVendName" style="text-transform: uppercase; font-size: 13.5px;">ALL VENDORS</span>
                 </div>
                 <div style="text-align: right; font-weight: bold;">
                     Date : <span id="printDateRangeVal">All</span> <br>
