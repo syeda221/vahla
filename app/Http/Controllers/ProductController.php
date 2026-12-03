@@ -102,7 +102,7 @@ class ProductController extends Controller
         $term = $request->get('term') ?? $request->get('q') ?? '';
 
         $query = Product::query()
-            ->select('id', 'item_name', 'item_code', 'barcode_path', 'size_mode', 'unit_id', 'height', 'width', 'pieces_per_box', 'purchase_price_per_box', 'purchase_price_per_m2', 'purchase_price_per_piece', 'pieces_per_m2', 'purchase_discount_percent', 'sale_discount_percent', 'color', 'sale_price_per_piece')
+            ->select('id', 'item_name', 'item_code', 'barcode_path', 'size_mode', 'unit_id', 'height', 'width', 'pieces_per_box', 'purchase_price_per_box', 'purchase_price_per_m2', 'purchase_price_per_piece', 'pieces_per_m2', 'purchase_discount_percent', 'sale_discount_percent', 'color', 'sale_price_per_piece', 'sale_price_per_box', 'wholesale_price', 'weight_per_piece')
             ->with(['unit'])
             ->withSum('warehouseStocks', 'total_pieces') /* Sum PIECES, not boxes */
             ->where('is_active', true) /* Only active products */
@@ -695,7 +695,7 @@ class ProductController extends Controller
 
         } else {
             // Treat by_pieces, by_kg, by_meter, by_gm as piece-based mode
-            $pieceQuantity = (int) $request->piece_quantity;
+            $pieceQuantity = (float) $request->piece_quantity;
             $piecesPerBox = 1;
             $boxesQuantity = $pieceQuantity;
             $totalStockQty = $pieceQuantity;
@@ -731,6 +731,9 @@ class ProductController extends Controller
             $salePricePerPiece, $salePricePerBox, $purchasePricePerPiece, $purchasePricePerBox, &$product) {
 
             $variants = [];
+            $saleDiscountPercent = (float)($request->sale_discount_percent ?? 0);
+            $purchaseDiscountPercent = (float)($request->purchase_discount_percent ?? 0);
+
             if ($request->has('variant_name')) {
                 $names = $request->variant_name;
                 $sizes = $request->variant_size;
@@ -852,8 +855,6 @@ class ProductController extends Controller
                 }
 
                 // Promote base-variant discounts to product-level so sale/purchase pages can fetch them
-                $saleDiscountPercent = (float)($request->sale_discount_percent ?? 0);
-                $purchaseDiscountPercent = (float)($request->purchase_discount_percent ?? 0);
                 if (count($variants) > 0) {
                     $baseVariant = collect($variants)->firstWhere('is_base_variant', 1) ?? $variants[0];
                     if ($baseVariant) {
@@ -863,6 +864,12 @@ class ProductController extends Controller
                 }
             }
 
+            $alertQty = $request->filled('alert_quantity')
+                ? $request->alert_quantity
+                : ($request->filled('alert_carton_quantity')
+                    ? ((int) $request->alert_carton_quantity * ($piecesPerBox > 0 ? $piecesPerBox : 1))
+                    : null);
+
             // Create product
             $product = Product::create([
                 'creater_id' => $userId,
@@ -870,7 +877,7 @@ class ProductController extends Controller
                 'sub_category_id' => $request->sub_category_id,
                 'item_code' => $nextCode,
                 'item_name' => $request->product_name,
-                'barcode_path' => $request->barcode_path ?? rand(100000000000, 999999999999),
+                'barcode_path' => $request->filled('barcode_path') ? $request->barcode_path : rand(100000000000, 999999999999),
                 'unit_id' => $request->unit,
                 'brand_id' => $request->brand_id,
                 'model' => $request->model,
@@ -878,7 +885,7 @@ class ProductController extends Controller
                 'color' => count($variants) > 0 ? json_encode($variants) : ($request->color ? json_encode($request->color) : null),
                 'purchase_discount_percent' => $purchaseDiscountPercent,
                 'sale_discount_percent' => $saleDiscountPercent,
-                'alert_quantity' => $request->alert_quantity,
+                'alert_quantity' => $alertQty,
                 'alert_carton_quantity' => $request->alert_carton_quantity,
 
                 // New Fields
@@ -1119,7 +1126,7 @@ class ProductController extends Controller
 
         } else {
             // Treat by_pieces, by_kg, by_meter, by_gm, by_feet, by_ton as piece-based mode
-            $pieceQuantity = (int) $request->piece_quantity;
+            $pieceQuantity = (float) $request->piece_quantity;
             $piecesPerBox = 1;
 
             // Pricing
@@ -1151,6 +1158,9 @@ class ProductController extends Controller
             $salePricePerPiece, $purchasePricePerBox) {
 
             $variants = [];
+            $saleDiscountPercent = (float)($request->sale_discount_percent ?? 0);
+            $purchaseDiscountPercent = (float)($request->purchase_discount_percent ?? 0);
+
             if ($request->has('variant_name')) {
                 $names = $request->variant_name;
                 $sizes = $request->variant_size;
@@ -1246,8 +1256,6 @@ class ProductController extends Controller
                 }
 
                 // Promote base-variant discounts to product-level so sale/purchase pages can fetch them
-                $saleDiscountPercent = (float)($request->sale_discount_percent ?? 0);
-                $purchaseDiscountPercent = (float)($request->purchase_discount_percent ?? 0);
                 if (count($variants) > 0) {
                     $baseVariant = collect($variants)->firstWhere('is_base_variant', 1) ?? $variants[0];
                     if ($baseVariant) {
@@ -1261,6 +1269,8 @@ class ProductController extends Controller
             $final_color = null;
             if (count($variants) > 0) {
                 $final_color = json_encode($variants);
+            } else if ($request->boolean('simple_product')) {
+                $final_color = null;
             } else if ($request->has('color')) {
                 $final_color = json_encode($request->color);
             } else {
@@ -1268,13 +1278,19 @@ class ProductController extends Controller
                 $final_color = Product::where('id', $id)->value('color');
             }
 
+            $alertQty = $request->filled('alert_quantity')
+                ? $request->alert_quantity
+                : ($request->filled('alert_carton_quantity')
+                    ? ((int) $request->alert_carton_quantity * ($piecesPerBox > 0 ? $piecesPerBox : 1))
+                    : null);
+
             Product::where('id', $id)->update([
                 'creater_id' => $userId,
                 'category_id' => $request->category_id,
                 'sub_category_id' => $request->sub_category_id,
                 'item_code' => $request->item_code ?? Product::where('id', $id)->value('item_code'),
                 'item_name' => $request->product_name,
-                'barcode_path' => $request->barcode_path ?? rand(100000000000, 999999999999),
+                'barcode_path' => $request->filled('barcode_path') ? $request->barcode_path : (Product::where('id', $id)->value('barcode_path') ?? rand(100000000000, 999999999999)),
                 'unit_id' => $request->unit,
                 'brand_id' => $request->brand_id,
                 'model' => $request->model,
@@ -1282,7 +1298,7 @@ class ProductController extends Controller
                 'color' => $final_color,
                 'purchase_discount_percent' => $purchaseDiscountPercent,
                 'sale_discount_percent' => $saleDiscountPercent,
-                'alert_quantity' => $request->alert_quantity,
+                'alert_quantity' => $alertQty,
                 'alert_carton_quantity' => $request->alert_carton_quantity,
 
                 // New Fields
@@ -1525,8 +1541,9 @@ class ProductController extends Controller
         if (in_array($product->size_mode, ['by_cartons', 'by_bandal']) || $product->size_mode === 'by_size') {
             $product->boxes_quantity = (int) floor($displayPieces / $ppb);
             $product->loose_pieces   = (int) ($displayPieces % $ppb);
-        } elseif ($product->size_mode === 'by_pieces') {
-            $product->piece_quantity  = (int) $displayPieces;
+            $product->piece_quantity = 0;
+        } else {
+            $product->piece_quantity  = (float) $displayPieces;
             $product->boxes_quantity  = 0;
             $product->loose_pieces    = 0;
         }
@@ -1631,6 +1648,32 @@ class ProductController extends Controller
         }
 
         // Variants prices are stored and edited as per-piece (1 PCS) prices. Carton prices are computed live on page.
+
+        // Fallback to base variant values if product-level columns are empty (for legacy variant products)
+        if (!empty($variants[0]) && is_array($variants[0])) {
+            $baseV = collect($variants)->firstWhere('is_base_variant', 1) ?? $variants[0];
+            if (empty($product->sale_price_per_piece) && !empty($baseV['sale_price'])) {
+                $product->sale_price_per_piece = (float) $baseV['sale_price'];
+            }
+            if (empty($product->purchase_price_per_piece) && !empty($baseV['purch_price'])) {
+                $product->purchase_price_per_piece = (float) $baseV['purch_price'];
+            }
+            if (empty($product->wholesale_price) && !empty($baseV['wholesale_price'])) {
+                $product->wholesale_price = (float) $baseV['wholesale_price'];
+            }
+            if (empty($product->sale_discount_percent) && !empty($baseV['sale_discount_percent'])) {
+                $product->sale_discount_percent = (float) $baseV['sale_discount_percent'];
+            }
+            if (empty($product->purchase_discount_percent) && !empty($baseV['purchase_discount_percent'])) {
+                $product->purchase_discount_percent = (float) $baseV['purchase_discount_percent'];
+            }
+            if (is_null($product->alert_carton_quantity) && isset($baseV['alert']) && $baseV['alert'] !== '') {
+                $product->alert_carton_quantity = (int) $baseV['alert'];
+            }
+            if (empty($product->barcode_path) && !empty($baseV['barcode'])) {
+                $product->barcode_path = $baseV['barcode'];
+            }
+        }
 
         return view('admin_panel.product.edit', compact('product', 'categories', 'subcategories', 'brands', 'variants'));
     }
