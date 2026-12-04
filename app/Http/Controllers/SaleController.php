@@ -1137,7 +1137,7 @@ class SaleController extends Controller
 
     public function saleinvoice($id)
     {
-        $sale = Sale::with(['customer_relation.salesOfficer', 'returns.items'])->findOrFail($id);
+        $sale = Sale::with(['customer_relation.salesOfficer', 'returns.items.product', 'returns.items.productSet'])->findOrFail($id);
         $user = auth()->user();
         $isEstimate = request()->query('type') === 'estimate' || $sale->sale_type === 'quotation';
 
@@ -1157,68 +1157,76 @@ class SaleController extends Controller
             }
         }
 
-        $items = $this->_getSaleItems($sale);
+        // Keep main invoice line items intact as originally billed
+        $items = $this->_getSaleItems($sale)->map(function ($item) {
+            $item['returned_qty'] = 0;
+            return $item;
+        })->values();
         $isEstimate = request()->query('type') === 'estimate';
 
-        // Calculate returned quantities (supports products, variants, sets, and manual items)
-        $totalOriginalPieces = 0;
-        $totalReturnedPieces = 0;
-        $returnedItemsMap = [];
-        
-        if ($sale->returns) {
-            foreach ($sale->returns as $ret) {
-                if (in_array($ret->status, ['posted', 'approved', 'completed', 'returned']) || in_array($ret->return_status, ['approved', 'completed']) || empty($ret->status)) {
-                    foreach ($ret->items as $rItem) {
-                        if (!empty($rItem->product_set_id)) {
-                            $key = 'SET_' . $rItem->product_set_id;
-                        } elseif ($rItem->is_manual || empty($rItem->product_id)) {
-                            $key = 'MANUAL_' . strtolower(trim((string) $rItem->product_name));
-                        } else {
-                            $key = 'PROD_' . $rItem->product_id;
+        $totalOriginalPieces = (float) $items->sum('total_pieces');
+        $validReturns = $sale->getValidReturns()->values();
+        $totalReturnedPieces = (float) $validReturns->sum(function ($ret) {
+            return (float) $ret->items->sum('qty');
+        });
+
+        $returnRecords = $validReturns->map(function ($ret) {
+            $retItems = $ret->items->map(function ($rItem) {
+                $itemName = 'Item';
+                if (!empty($rItem->product_set_id)) {
+                    $setName = $rItem->productSet ? $rItem->productSet->name : ($rItem->product_name ?: 'Product Set');
+                    $itemName = '[SET] ' . $setName;
+                } elseif (!empty($rItem->product_name)) {
+                    $itemName = $rItem->product_name . ($rItem->is_manual ? ' (Manual)' : '');
+                } elseif ($rItem->product) {
+                    $itemName = $rItem->product->item_name ?? $rItem->product->product_name ?? 'Item';
+                }
+
+                $variantParts = [];
+                if (!empty($rItem->color)) {
+                    $b64 = base64_decode($rItem->color, true);
+                    $vArr = $b64 !== false ? json_decode($b64, true) : null;
+                    if (!is_array($vArr)) {
+                        $vArr = json_decode($rItem->color, true);
+                    }
+                    if (is_array($vArr)) {
+                        if (!empty($vArr['name']) && stripos($vArr['name'], $itemName) === false && stripos($itemName, $vArr['name']) === false) {
+                            $variantParts[] = $vArr['name'];
                         }
-                        if (!isset($returnedItemsMap[$key])) {
-                            $returnedItemsMap[$key] = 0;
+                        if (!empty($vArr['size']) && $vArr['size'] !== '-') {
+                            $variantParts[] = $vArr['size'];
                         }
-                        $returnedItemsMap[$key] += (float) $rItem->qty;
+                        if (!empty($vArr['color']) && $vArr['color'] !== '-') {
+                            $variantParts[] = $vArr['color'];
+                        }
                     }
                 }
-            }
-        }
-
-        $items = $items->map(function ($item) use (&$returnedItemsMap, &$totalOriginalPieces, &$totalReturnedPieces) {
-            $totalOriginalPieces += $item['total_pieces'];
-            if (!empty($item['is_set']) && !empty($item['product_set_id'])) {
-                $key = 'SET_' . $item['product_set_id'];
-            } elseif (!empty($item['is_manual']) || empty($item['product_id'])) {
-                $cleanName = preg_replace('/\s*\(Manual\)\s*$/i', '', (string) ($item['item_name'] ?? ''));
-                $key = 'MANUAL_' . strtolower(trim($cleanName));
-            } else {
-                $key = 'PROD_' . $item['product_id'];
-            }
-            
-            if (isset($returnedItemsMap[$key]) && $returnedItemsMap[$key] > 0) {
-                $deductQty = min($item['total_pieces'], $returnedItemsMap[$key]);
-                $item['returned_qty'] = $deductQty;
-                
-                $netPieces = $item['total_pieces'] - $deductQty;
-                $netTotal = $netPieces * $item['price_per_piece'];
-                
-                // Adjust for view calculations
-                if ($item['total_pieces'] > 0) {
-                    $ratio = $netPieces / $item['total_pieces'];
-                    $item['qty_box'] = (isset($item['qty_box']) ? $item['qty_box'] : 0) * $ratio;
+                if (!empty($variantParts)) {
+                    $itemName .= ' — ' . implode(' | ', $variantParts);
                 }
-                $item['qty'] = $netPieces;
-                $item['total_pieces'] = $netPieces;
-                $item['total'] = $netTotal;
-                
-                $returnedItemsMap[$key] -= $deductQty;
-                $totalReturnedPieces += $deductQty;
-            } else {
-                $item['returned_qty'] = 0;
-            }
-            return $item;
-        });
+
+                return [
+                    'name' => $itemName,
+                    'qty' => (float) $rItem->qty,
+                    'unit' => !empty($rItem->unit) ? ucfirst($rItem->unit) : 'Pcs',
+                    'price' => (float) $rItem->price,
+                    'item_discount' => (float) $rItem->item_discount,
+                    'line_total' => (float) $rItem->line_total,
+                ];
+            })->values();
+
+            return [
+                'return_invoice' => $ret->return_invoice ?? ('SR-' . $ret->id),
+                'return_date' => !empty($ret->return_date)
+                    ? \Carbon\Carbon::parse($ret->return_date)->format('d-m-Y')
+                    : ($ret->created_at ? $ret->created_at->format('d-m-Y') : ''),
+                'extra_discount' => (float) ($ret->extra_discount ?? 0),
+                'net_amount' => (float) $ret->net_amount,
+                'paid' => (float) $ret->paid,
+                'remarks' => $ret->remarks ?? '',
+                'items' => $retItems,
+            ];
+        })->values();
 
         $returnedAmount = $sale->returned_amount;
         $refundedAmount = $sale->refunded_amount;
@@ -1227,11 +1235,6 @@ class SaleController extends Controller
         $netPaid = $sale->net_paid;
         $dueAmount = $sale->due_amount;
         $returnCredit = $sale->return_credit;
-
-        // Filter out items only if both net pieces and returned_qty are 0
-        $items = $items->filter(function($item) {
-            return $item['total_pieces'] > 0 || $item['returned_qty'] > 0;
-        })->values();
 
         $isFullReturn = ($sale->sale_status === 'returned')
             || ($sale->return_status === 'full')
@@ -1276,6 +1279,7 @@ class SaleController extends Controller
         return view('admin_panel.sale.saleinvoice', [
             'sale' => $sale,
             'saleItems' => $items,
+            'returnRecords' => $returnRecords,
             'previousBalance' => $previousBalance,
             'currentBalance' => $currentBalance,
             'isEstimate' => $isEstimate,
