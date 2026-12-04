@@ -124,6 +124,21 @@ class VoucherController extends Controller
             ->orderBy('id', 'DESC')
             ->get();
 
+        // Batch map Auto-Receipt sale invoice numbers -> Sale IDs (zero N+1)
+        $autoSaleInvNos = [];
+        foreach ($receipts as $v) {
+            if (preg_match('/Auto-Receipt\s+for\s+Sale\s+Invoice\s+#([A-Za-z0-9_-]+)/i', (string) ($v->remarks ?? ''), $m)) {
+                $autoSaleInvNos[] = $m[1];
+            }
+        }
+        $saleIdByInvNo = !empty($autoSaleInvNos)
+            ? DB::table('sales')->whereIn('invoice_no', array_unique($autoSaleInvNos))->pluck('id', 'invoice_no')->all()
+            : [];
+
+        $user = auth()->user();
+        $isSuper = $user ? ($user->hasRole('Super Admin') || $user->hasRole('superAdmin') || $user->hasRole('admin')) : false;
+        $canEditSale = $user ? ($isSuper || $user->can('sales.edit')) : false;
+
         foreach ($receipts as $voucher) {
             $typeLabel = '-';
             $partyName = '-';
@@ -153,8 +168,25 @@ class VoucherController extends Controller
             // Map old fields to new fields for View compatibility (or update View)
             // View uses: rvid, receipt_date, entry_date
             $voucher->rvid = $voucher->voucher_no;
-            $voucher->receipt_date = $voucher->date->format('Y-m-d');
-            $voucher->entry_date = $voucher->created_at->format('Y-m-d');
+            $voucher->receipt_date = $voucher->date ? $voucher->date->format('Y-m-d') : '-';
+            $voucher->entry_date = $voucher->created_at ? $voucher->created_at->format('Y-m-d') : '-';
+
+            if ($this->isEditableReceivePaymentVoucher($voucher)) {
+                $voucher->can_edit = true;
+                $voucher->edit_url = route('vouchers.receive_payment.edit', $voucher->id);
+                $voucher->edit_title = 'Edit Receive Payment';
+                $voucher->edit_is_linked_doc = false;
+            } elseif ($canEditSale && preg_match('/Auto-Receipt\s+for\s+Sale\s+Invoice\s+#([A-Za-z0-9_-]+)/i', (string) ($voucher->remarks ?? ''), $m) && !empty($saleIdByInvNo[$m[1]])) {
+                $voucher->can_edit = true;
+                $voucher->edit_url = route('sales.edit', $saleIdByInvNo[$m[1]]);
+                $voucher->edit_title = 'Edit Sale Invoice #' . $m[1];
+                $voucher->edit_is_linked_doc = true;
+            } else {
+                $voucher->can_edit = false;
+                $voucher->edit_url = null;
+                $voucher->edit_title = '';
+                $voucher->edit_is_linked_doc = false;
+            }
 
             // Fix: Map total_amount to amount for View compatibility
             if (! isset($voucher->amount)) {
@@ -999,6 +1031,21 @@ class VoucherController extends Controller
             ->orderBy('id', 'DESC')
             ->get();
 
+        // Batch map Auto-Payment purchase invoice numbers -> Purchase IDs (zero N+1)
+        $autoPurchInvNos = [];
+        foreach ($receipts as $v) {
+            if (preg_match('/Auto-Payment\s+for\s+Purchase\s+#([A-Za-z0-9_-]+)/i', (string) ($v->remarks ?? ''), $m)) {
+                $autoPurchInvNos[] = $m[1];
+            }
+        }
+        $purchaseIdByInvNo = !empty($autoPurchInvNos)
+            ? DB::table('purchases')->whereNull('deleted_at')->whereIn('invoice_no', array_unique($autoPurchInvNos))->pluck('id', 'invoice_no')->all()
+            : [];
+
+        $user = auth()->user();
+        $isSuper = $user ? ($user->hasRole('Super Admin') || $user->hasRole('superAdmin') || $user->hasRole('admin')) : false;
+        $canEditPurchase = $user ? ($isSuper || $user->can('purchases.edit')) : false;
+
         foreach ($receipts as $voucher) {
             $typeLabel = '-';
             $partyName = '-';
@@ -1027,8 +1074,25 @@ class VoucherController extends Controller
 
             // Map fields for View compatibility
             $voucher->pvid = $voucher->voucher_no;
-            $voucher->receipt_date = $voucher->date->format('Y-m-d');
-            $voucher->entry_date = $voucher->created_at->format('Y-m-d');
+            $voucher->receipt_date = $voucher->date ? $voucher->date->format('Y-m-d') : '-';
+            $voucher->entry_date = $voucher->created_at ? $voucher->created_at->format('Y-m-d') : '-';
+
+            if ($this->isEditableMakePaymentVoucher($voucher)) {
+                $voucher->can_edit = true;
+                $voucher->edit_url = route('vouchers.make_payment.edit', $voucher->id);
+                $voucher->edit_title = 'Edit Make Payment';
+                $voucher->edit_is_linked_doc = false;
+            } elseif ($canEditPurchase && preg_match('/Auto-Payment\s+for\s+Purchase\s+#([A-Za-z0-9_-]+)/i', (string) ($voucher->remarks ?? ''), $m) && !empty($purchaseIdByInvNo[$m[1]])) {
+                $voucher->can_edit = true;
+                $voucher->edit_url = route('purchase.edit', $purchaseIdByInvNo[$m[1]]);
+                $voucher->edit_title = 'Edit Purchase #' . $m[1];
+                $voucher->edit_is_linked_doc = true;
+            } else {
+                $voucher->can_edit = false;
+                $voucher->edit_url = null;
+                $voucher->edit_title = '';
+                $voucher->edit_is_linked_doc = false;
+            }
 
             // Fix for view expecting 'amount' field
             if (! isset($voucher->amount)) {
@@ -2035,59 +2099,77 @@ class VoucherController extends Controller
         ]);
     }
 
-    public function destroyReceiptVoucher($id)
+    public function destroyReceiptVoucher(Request $request, $id)
     {
         DB::beginTransaction();
         try {
-            // 1. Try finding V2 VoucherMaster
             $voucherMaster = \App\Models\VoucherMaster::where('id', $id)
                 ->where('voucher_type', \App\Models\VoucherMaster::TYPE_RECEIPT)
                 ->first();
 
-            $legacyRec = null;
-            if ($voucherMaster) {
-                // Find matching legacy ReceiptsVoucher if exists
-                $legacyRec = ReceiptsVoucher::where('rvid', $voucherMaster->voucher_no)
-                    ->orWhere('remarks', 'like', "%{$voucherMaster->voucher_no}%")
-                    ->first();
-                if (!$legacyRec && preg_match('/Ref:\s*([^)]+)/', $voucherMaster->remarks ?? '', $m)) {
-                    $legacyRec = ReceiptsVoucher::where('rvid', trim($m[1]))->first();
-                }
-            } else {
-                // Check if $id is from legacy ReceiptsVoucher
-                $legacyRec = ReceiptsVoucher::find($id);
-                if ($legacyRec) {
-                    $voucherMaster = \App\Models\VoucherMaster::where('voucher_type', \App\Models\VoucherMaster::TYPE_RECEIPT)
-                        ->where(function($q) use ($legacyRec) {
-                            $q->where('voucher_no', $legacyRec->rvid)
-                              ->orWhere('remarks', 'like', "%{$legacyRec->rvid}%");
-                        })
-                        ->first();
-                }
-            }
+            $legacyRec = !$voucherMaster ? ReceiptsVoucher::find($id) : null;
+            $linked = $this->findLinkedReceiptRecord($voucherMaster, $legacyRec);
+            $voucherMaster = $linked['voucherMaster'];
+            $legacyRec = $linked['legacyVoucher'];
 
             if (!$voucherMaster && !$legacyRec) {
-                return back()->with('error', 'Receipt Voucher not found.');
+                DB::rollBack();
+                $msg = 'Receipt Voucher not found.';
+                return ($request->ajax() || $request->wantsJson())
+                    ? response()->json(['success' => false, 'message' => $msg], 404)
+                    : back()->with('error', $msg);
+            }
+
+            // Check cheque status safety
+            $cheque = $voucherMaster ? \App\Models\Cheque::where('voucher_master_id', $voucherMaster->id)->first() : null;
+            if (!$cheque && $legacyRec) {
+                $cheque = \App\Models\Cheque::where('voucher_type', 'receipt_voucher')->where('voucher_id', $legacyRec->id)->first();
+            }
+            if ($cheque && $cheque->status !== 'pending') {
+                DB::rollBack();
+                $msg = "Cannot delete receipt voucher: linked cheque #{$cheque->cheque_no} is already {$cheque->status}.";
+                return ($request->ajax() || $request->wantsJson())
+                    ? response()->json(['success' => false, 'message' => $msg], 422)
+                    : back()->with('error', $msg);
             }
 
             $journalService = app(\App\Services\JournalEntryService::class);
+            $partyId = $voucherMaster ? (int) $voucherMaster->party_id : (int) ($legacyRec->party_id ?? 0);
+            $remarks = (string) ($voucherMaster->remarks ?? ($legacyRec->remarks ?? ''));
+
+            // Reverse settled invoice allocations (sales.cash)
+            if ($partyId > 0) {
+                $oldAllocMap = $this->parseSettledAllocationsFromRemarks($remarks, 'customer', $partyId);
+                foreach ($oldAllocMap as $saleKey => $oldAmt) {
+                    if (str_starts_with((string) $saleKey, 'ob_') || $oldAmt <= 0) {
+                        continue;
+                    }
+                    $sale = \App\Models\Sale::find($saleKey);
+                    if ($sale) {
+                        $sale->cash = max(0, (float) ($sale->cash ?? 0) - (float) $oldAmt);
+                        $sale->save();
+                    }
+                }
+            }
+
+            if ($cheque && $cheque->status === 'pending') {
+                $cheque->delete();
+            }
 
             if ($voucherMaster) {
-                // Reverse Journal Entries and update Account Balances
                 $journalService->reverseEntriesForSource($voucherMaster);
-
-                // Delete Details
                 $voucherMaster->details()->delete();
 
-                // Delete linked customer ledger entry if any
-                $partyId = $voucherMaster->party_id;
                 $vNo = $voucherMaster->voucher_no;
-                if ($partyId && \Illuminate\Support\Facades\Schema::hasColumn('customer_ledgers', 'description')) {
+                if ($partyId > 0 && \Illuminate\Support\Facades\Schema::hasColumn('customer_ledgers', 'description')) {
                     CustomerLedger::where('customer_id', $partyId)
-                        ->where(function($q) use ($vNo, $legacyRec) {
+                        ->where(function ($q) use ($vNo, $legacyRec, $remarks) {
                             $q->where('description', 'like', "%{$vNo}%");
                             if ($legacyRec && $legacyRec->rvid) {
                                 $q->orWhere('description', 'like', "%{$legacyRec->rvid}%");
+                            }
+                            if ($remarks !== '') {
+                                $q->orWhere('description', 'like', "%{$remarks}%");
                             }
                         })->delete();
                 }
@@ -2100,69 +2182,107 @@ class VoucherController extends Controller
                 $legacyRec->delete();
             }
 
+            if ($partyId > 0 && ($voucherMaster ? str_contains((string) $voucherMaster->party_type, 'Customer') : true)) {
+                $bal = app(\App\Services\BalanceService::class)->getCustomerBalance($partyId);
+                \App\Models\Customer::where('id', $partyId)->update(['previous_balance' => $bal]);
+            }
+
             DB::commit();
 
-            return back()->with('success', 'Receipt Voucher deleted successfully.');
+            $msg = 'Receipt Voucher deleted successfully.';
+            return ($request->ajax() || $request->wantsJson())
+                ? response()->json(['success' => true, 'message' => $msg])
+                : back()->with('success', $msg);
         } catch (\Exception $e) {
             DB::rollBack();
             \Log::error('Receipt Voucher Delete Error: ' . $e->getMessage());
-            return back()->with('error', 'Failed to delete Receipt Voucher: ' . $e->getMessage());
+            $msg = 'Failed to delete Receipt Voucher: ' . $e->getMessage();
+            return ($request->ajax() || $request->wantsJson())
+                ? response()->json(['success' => false, 'message' => $msg], 500)
+                : back()->with('error', $msg);
         }
     }
 
-    public function destroyPaymentVoucher($id)
+    public function destroyPaymentVoucher(Request $request, $id)
     {
         DB::beginTransaction();
         try {
-            // 1. Try finding V2 VoucherMaster
             $voucherMaster = \App\Models\VoucherMaster::where('id', $id)
                 ->where('voucher_type', \App\Models\VoucherMaster::TYPE_PAYMENT)
                 ->first();
 
-            $legacyPayment = null;
-            if ($voucherMaster) {
-                $legacyPayment = PaymentVoucher::where('pvid', $voucherMaster->voucher_no)
-                    ->orWhere('remarks', 'like', "%{$voucherMaster->voucher_no}%")
-                    ->first();
-                if (!$legacyPayment && preg_match('/Ref:\s*([^)]+)/', $voucherMaster->remarks ?? '', $m)) {
-                    $legacyPayment = PaymentVoucher::where('pvid', trim($m[1]))->first();
-                }
-            } else {
-                $legacyPayment = PaymentVoucher::find($id);
-                if ($legacyPayment) {
-                    $voucherMaster = \App\Models\VoucherMaster::where('voucher_type', \App\Models\VoucherMaster::TYPE_PAYMENT)
-                        ->where(function($q) use ($legacyPayment) {
-                            $q->where('voucher_no', $legacyPayment->pvid)
-                              ->orWhere('remarks', 'like', "%{$legacyPayment->pvid}%");
-                        })
-                        ->first();
-                }
-            }
+            $legacyPayment = !$voucherMaster ? PaymentVoucher::find($id) : null;
+            $linked = $this->findLinkedPaymentRecord($voucherMaster, $legacyPayment);
+            $voucherMaster = $linked['voucherMaster'];
+            $legacyPayment = $linked['legacyVoucher'];
 
             if (!$voucherMaster && !$legacyPayment) {
-                return back()->with('error', 'Payment Voucher not found.');
+                DB::rollBack();
+                $msg = 'Payment Voucher not found.';
+                return ($request->ajax() || $request->wantsJson())
+                    ? response()->json(['success' => false, 'message' => $msg], 404)
+                    : back()->with('error', $msg);
+            }
+
+            $cheque = $voucherMaster ? \App\Models\Cheque::where('voucher_master_id', $voucherMaster->id)->first() : null;
+            if (!$cheque && $legacyPayment) {
+                $cheque = \App\Models\Cheque::where('voucher_type', 'payment_voucher')->where('voucher_id', $legacyPayment->id)->first();
+            }
+            if ($cheque && $cheque->status !== 'pending') {
+                DB::rollBack();
+                $msg = "Cannot delete payment voucher: linked cheque #{$cheque->cheque_no} is already {$cheque->status}.";
+                return ($request->ajax() || $request->wantsJson())
+                    ? response()->json(['success' => false, 'message' => $msg], 422)
+                    : back()->with('error', $msg);
             }
 
             $journalService = app(\App\Services\JournalEntryService::class);
+            $partyId = $voucherMaster ? (int) $voucherMaster->party_id : 0;
+            $remarks = (string) ($voucherMaster->remarks ?? ($legacyPayment->remarks ?? ''));
+
+            // Reverse settled purchase bill allocations
+            if ($partyId > 0) {
+                $oldAllocMap = $this->parseSettledAllocationsFromRemarks($remarks, 'vendor', $partyId);
+                foreach ($oldAllocMap as $purchKey => $oldAmt) {
+                    if (str_starts_with((string) $purchKey, 'ob_') || $oldAmt <= 0) {
+                        continue;
+                    }
+                    $purchase = \App\Models\Purchase::find($purchKey);
+                    if ($purchase) {
+                        $newPaid = max(0, (float) ($purchase->paid_amount ?? 0) - (float) $oldAmt);
+                        $purchase->paid_amount = $newPaid;
+                        $purchase->due_amount = max(0, (float) $purchase->net_amount - $newPaid);
+                        $purchase->save();
+                    }
+                }
+            }
+
+            if ($cheque && $cheque->status === 'pending') {
+                $cheque->delete();
+            }
 
             if ($voucherMaster) {
-                // Reverse Journal Entries and update Account Balances
                 $journalService->reverseEntriesForSource($voucherMaster);
-
-                // Delete Details
                 $voucherMaster->details()->delete();
 
-                // Clean up customer ledger entries if applicable
-                $partyId = $voucherMaster->party_id;
                 $vNo = $voucherMaster->voucher_no;
-                if ($partyId && \Illuminate\Support\Facades\Schema::hasColumn('customer_ledgers', 'description')) {
+                if ($partyId > 0 && \Illuminate\Support\Facades\Schema::hasColumn('customer_ledgers', 'description')) {
                     CustomerLedger::where('customer_id', $partyId)
-                        ->where(function($q) use ($vNo, $legacyPayment) {
+                        ->where(function ($q) use ($vNo, $legacyPayment) {
                             $q->where('description', 'like', "%{$vNo}%");
                             if ($legacyPayment && $legacyPayment->pvid) {
                                 $q->orWhere('description', 'like', "%{$legacyPayment->pvid}%");
                             }
                         })->delete();
+                }
+
+                if ($partyId > 0 && $voucherMaster->created_at) {
+                    $winStart = $voucherMaster->created_at->copy()->subSeconds(5)->format('Y-m-d H:i:s');
+                    $winEnd = $voucherMaster->created_at->copy()->addSeconds(5)->format('Y-m-d H:i:s');
+                    \App\Models\VendorLedger::where('vendor_id', $partyId)
+                        ->whereBetween('created_at', [$winStart, $winEnd])
+                        ->whereRaw('ABS((previous_balance - closing_balance) - ?) < 0.05', [(float) $voucherMaster->total_amount])
+                        ->delete();
                 }
 
                 $voucherMaster->delete();
@@ -2175,11 +2295,17 @@ class VoucherController extends Controller
 
             DB::commit();
 
-            return back()->with('success', 'Payment Voucher deleted successfully.');
+            $msg = 'Payment Voucher deleted successfully.';
+            return ($request->ajax() || $request->wantsJson())
+                ? response()->json(['success' => true, 'message' => $msg])
+                : back()->with('success', $msg);
         } catch (\Exception $e) {
             DB::rollBack();
             \Log::error('Payment Voucher Delete Error: ' . $e->getMessage());
-            return back()->with('error', 'Failed to delete Payment Voucher: ' . $e->getMessage());
+            $msg = 'Failed to delete Payment Voucher: ' . $e->getMessage();
+            return ($request->ajax() || $request->wantsJson())
+                ? response()->json(['success' => false, 'message' => $msg], 500)
+                : back()->with('error', $msg);
         }
     }
 
@@ -2338,9 +2464,15 @@ class VoucherController extends Controller
         $searchValue = strtolower(trim($request->input('search.value') ?? ''));
 
         $user = auth()->user();
-        $canDeleteExpense = $user ? ($user->can('expense.voucher.delete') || $user->can('all.vouchers.delete')) : false;
-        $canDeleteReceipt = $user ? ($user->can('receipts.voucher.delete') || $user->can('all.vouchers.delete')) : false;
-        $canDeletePayment = $user ? ($user->can('payment.voucher.delete') || $user->can('all.vouchers.delete')) : false;
+        $isSuper = $user ? ($user->hasRole('Super Admin') || $user->hasRole('superAdmin') || $user->hasRole('admin')) : false;
+        $canDeleteExpense = $user ? ($isSuper || $user->can('expense.voucher.delete') || $user->can('all.vouchers.delete')) : false;
+        $canDeleteReceipt = $user ? ($isSuper || $user->can('receipts.voucher.delete') || $user->can('all.vouchers.delete')) : false;
+        $canDeletePayment = $user ? ($isSuper || $user->can('payment.voucher.delete') || $user->can('all.vouchers.delete')) : false;
+        $canEditExpense   = $user ? ($isSuper || $user->can('expense.voucher.edit') || $user->can('all.vouchers.edit')) : false;
+        $canEditReceipt   = $user ? ($isSuper || $user->can('receipts.voucher.edit') || $user->can('vouchers.edit') || $user->can('all.vouchers.edit') || $user->can('vouchers.receive_payment')) : false;
+        $canEditPayment   = $user ? ($isSuper || $user->can('payment.voucher.edit') || $user->can('vouchers.edit') || $user->can('all.vouchers.edit') || $user->can('vouchers.make_payment')) : false;
+        $canEditSale      = $user ? ($isSuper || $user->can('sales.edit')) : false;
+        $canEditPurchase  = $user ? ($isSuper || $user->can('purchases.edit')) : false;
 
         $records = collect();
 
@@ -2428,6 +2560,7 @@ class VoucherController extends Controller
                     'amount' => (float)$ev->total_amount,
                     'remarks' => $ev->remarks ?: '-',
                     'attachment_url' => !empty($ev->attachment) ? asset('uploads/attachments/' . $ev->attachment) : null,
+                    'edit_url' => $canEditExpense ? route('expense_vouchers.edit', $ev->id) : null,
                     'print_url' => route('expenseprint', $ev->id),
                     'delete_url' => $canDelete ? route('expense_vouchers.destroy', $ev->id) : null,
                     'delete_method' => 'DELETE',
@@ -2489,6 +2622,16 @@ class VoucherController extends Controller
                 ->unique('voucher_master_id')
                 ->keyBy('voucher_master_id');
 
+            $autoSaleInvNos = [];
+            foreach ($receiptList as $rvTmp) {
+                if (preg_match('/Auto-Receipt\s+for\s+Sale\s+Invoice\s+#([A-Za-z0-9_-]+)/i', (string) ($rvTmp->remarks ?? ''), $m)) {
+                    $autoSaleInvNos[] = $m[1];
+                }
+            }
+            $saleIdByInvNo = (!empty($autoSaleInvNos) && $canEditSale)
+                ? DB::table('sales')->whereIn('invoice_no', array_unique($autoSaleInvNos))->pluck('id', 'invoice_no')->all()
+                : [];
+
             foreach ($receiptList as $rv) {
                 $pName = '-';
                 $pType = '-';
@@ -2505,6 +2648,12 @@ class VoucherController extends Controller
 
                 $canDelete = $canDeleteReceipt;
                 $detailName = isset($receiptAccounts[$rv->id]) ? $receiptAccounts[$rv->id]->title : 'Receipt';
+                $rvEditUrl = null;
+                if ($canEditReceipt && $this->isEditableReceivePaymentVoucher($rv)) {
+                    $rvEditUrl = route('vouchers.receive_payment.edit', $rv->id);
+                } elseif ($canEditSale && preg_match('/Auto-Receipt\s+for\s+Sale\s+Invoice\s+#([A-Za-z0-9_-]+)/i', (string) ($rv->remarks ?? ''), $m) && !empty($saleIdByInvNo[$m[1]])) {
+                    $rvEditUrl = route('sales.edit', $saleIdByInvNo[$m[1]]);
+                }
 
                 $records->push([
                     'id' => $rv->id,
@@ -2518,6 +2667,7 @@ class VoucherController extends Controller
                     'amount' => (float)$rv->total_amount,
                     'remarks' => $rv->remarks ?: '-',
                     'attachment_url' => !empty($rv->attachment) ? asset('uploads/attachments/' . $rv->attachment) : null,
+                    'edit_url' => $rvEditUrl,
                     'print_url' => route('print', $rv->id),
                     'delete_url' => $canDelete ? route('receipt_vouchers.destroy', $rv->id) : null,
                     'delete_method' => 'DELETE',
@@ -2579,6 +2729,16 @@ class VoucherController extends Controller
                 ->unique('voucher_master_id')
                 ->keyBy('voucher_master_id');
 
+            $autoPurchInvNos = [];
+            foreach ($paymentList as $pvTmp) {
+                if (preg_match('/Auto-Payment\s+for\s+Purchase\s+#([A-Za-z0-9_-]+)/i', (string) ($pvTmp->remarks ?? ''), $m)) {
+                    $autoPurchInvNos[] = $m[1];
+                }
+            }
+            $purchaseIdByInvNo = (!empty($autoPurchInvNos) && $canEditPurchase)
+                ? DB::table('purchases')->whereNull('deleted_at')->whereIn('invoice_no', array_unique($autoPurchInvNos))->pluck('id', 'invoice_no')->all()
+                : [];
+
             foreach ($paymentList as $pv) {
                 $pName = '-';
                 $pType = '-';
@@ -2595,6 +2755,12 @@ class VoucherController extends Controller
 
                 $canDelete = $canDeletePayment;
                 $detailName = isset($paymentAccounts[$pv->id]) ? $paymentAccounts[$pv->id]->title : 'Payment';
+                $pvEditUrl = null;
+                if ($canEditPayment && $this->isEditableMakePaymentVoucher($pv)) {
+                    $pvEditUrl = route('vouchers.make_payment.edit', $pv->id);
+                } elseif ($canEditPurchase && preg_match('/Auto-Payment\s+for\s+Purchase\s+#([A-Za-z0-9_-]+)/i', (string) ($pv->remarks ?? ''), $m) && !empty($purchaseIdByInvNo[$m[1]])) {
+                    $pvEditUrl = route('purchase.edit', $purchaseIdByInvNo[$m[1]]);
+                }
 
                 $records->push([
                     'id' => $pv->id,
@@ -2608,6 +2774,7 @@ class VoucherController extends Controller
                     'amount' => (float)$pv->total_amount,
                     'remarks' => $pv->remarks ?: '-',
                     'attachment_url' => !empty($pv->attachment) ? asset('uploads/attachments/' . $pv->attachment) : null,
+                    'edit_url' => $pvEditUrl,
                     'print_url' => route('Paymentprint', $pv->id),
                     'delete_url' => $canDelete ? route('payment_vouchers.destroy', $pv->id) : null,
                     'delete_method' => 'DELETE',
@@ -3128,47 +3295,82 @@ class VoucherController extends Controller
      */
     public function receivePayment(Request $request)
     {
-        $cashBankHeadIds = DB::table('account_heads')
-            ->where(function($q) {
-                $q->whereRaw('LOWER(name) LIKE ?', ['%cash%'])
-                  ->orWhereRaw('LOWER(name) LIKE ?', ['%bank%'])
-                  ->orWhereRaw('LOWER(name) LIKE ?', ['%cheque%']);
-            })
-            ->pluck('id');
-
-        $accounts = DB::table('accounts')
-            ->where('status', 1)
-            ->where(function($q) use ($cashBankHeadIds) {
-                $q->whereIn('head_id', $cashBankHeadIds)
-                  ->orWhereRaw('LOWER(title) LIKE ?', ['%cash%'])
-                  ->orWhereRaw('LOWER(title) LIKE ?', ['%bank%']);
-            })
-            ->whereNotIn('account_code', ['AR', 'AP', 'SALES', 'PURCHASE', 'GEN-EXP', 'DISC-EXP', 'DISC-INC', 'TAX-REC', 'WHT-PAY', 'CHQ-001', 'CHQ-002'])
-            ->orderBy('title')
-            ->get();
-
-        $customers = DB::table('customers')
-            ->select('id', 'customer_name', 'mobile', 'opening_balance', 'customer_type')
-            ->orderBy('customer_name')
-            ->get();
-
-        // Calculate latest closing balance for each customer
-        $balanceService = app(\App\Services\BalanceService::class);
-        foreach ($customers as $c) {
-            $c->current_balance = $balanceService->getCustomerBalance($c->id);
-        }
+        $accounts = $this->getCashBankAccounts();
+        $customers = $this->resolveReceivePaymentCustomers();
 
         $lastRec = DB::table('receipts_vouchers')->latest('id')->first();
         $nextId = $lastRec ? $lastRec->id + 1 : 1;
         $nextRvid = 'RM-' . str_pad($nextId, 6, '0', STR_PAD_LEFT);
 
         $selectedCustomerId = $request->get('customer_id');
+        $isEdit = false;
+        $editVoucher = null;
+        $editData = null;
+        $editAllocations = [];
 
         return view('admin_panel.vochers.receive_payment', compact(
             'accounts',
             'customers',
             'nextRvid',
-            'selectedCustomerId'
+            'selectedCustomerId',
+            'isEdit',
+            'editVoucher',
+            'editData',
+            'editAllocations'
+        ));
+    }
+
+    /**
+     * Show Edit Form for an Existing Receive Payment Voucher
+     */
+    public function editReceivePayment($id)
+    {
+        $voucherMaster = \App\Models\VoucherMaster::where('id', $id)
+            ->where('voucher_type', \App\Models\VoucherMaster::TYPE_RECEIPT)
+            ->first();
+
+        $legacyRec = null;
+        if (!$voucherMaster) {
+            $legacyRec = ReceiptsVoucher::find($id);
+        }
+        $linked = $this->findLinkedReceiptRecord($voucherMaster, $legacyRec);
+        $voucherMaster = $linked['voucherMaster'];
+        $legacyRec = $linked['legacyVoucher'];
+
+        if (!$voucherMaster || !$this->isEditableReceivePaymentVoucher($voucherMaster)) {
+            return redirect()->route('all_recepit_vochers')
+                ->with('error', 'This receipt voucher is auto-generated or not editable from Receive Payment.');
+        }
+
+        $editData = $this->extractVoucherEditState($voucherMaster, $legacyRec, 'receipt');
+        $accounts = $this->getCashBankAccounts();
+        if (!empty($editData['account_id']) && !$accounts->contains('id', (int) $editData['account_id'])) {
+            $extraAccount = DB::table('accounts')->where('id', (int) $editData['account_id'])->first();
+            if ($extraAccount) {
+                $accounts->push($extraAccount);
+            }
+        }
+
+        $customers = $this->resolveReceivePaymentCustomers(
+            (int) $voucherMaster->party_id,
+            (float) $editData['total_settlement']
+        );
+
+        $isEdit = true;
+        $editVoucher = $voucherMaster;
+        $nextRvid = $legacyRec->rvid ?? $voucherMaster->voucher_no;
+        $selectedCustomerId = $voucherMaster->party_id;
+        $editAllocations = $editData['allocations'];
+
+        return view('admin_panel.vochers.receive_payment', compact(
+            'accounts',
+            'customers',
+            'nextRvid',
+            'selectedCustomerId',
+            'isEdit',
+            'editVoucher',
+            'editData',
+            'editAllocations'
         ));
     }
 
@@ -3188,7 +3390,7 @@ class VoucherController extends Controller
 
         DB::beginTransaction();
         try {
-            $customerId = $request->customer_id;
+            $customerId = (int) $request->customer_id;
             $customer = DB::table('customers')->where('id', $customerId)->first();
             if (!$customer) {
                 return response()->json(['success' => false, 'message' => 'Customer not found.'], 404);
@@ -3204,145 +3406,42 @@ class VoucherController extends Controller
             }
 
             $paymentMode = $request->payment_mode ?: 'Cash';
-            $referenceNo = $request->reference_no ?: '';
-            $chequeNo = $request->cheque_no ?: '';
+            $referenceNo = trim((string) ($request->reference_no ?: ''));
+            $chequeNo = trim((string) ($request->cheque_no ?: ''));
             $chequeDate = $request->cheque_date ?: '';
-            $chequeBank = $request->cheque_bank ?: '';
+            $chequeBank = trim((string) ($request->cheque_bank ?: ''));
             $paymentDate = $request->payment_date;
-            $remarks = $request->remarks ?: '';
+            $remarks = trim((string) ($request->remarks ?: ''));
 
-            if ($paymentMode === 'Cheque') {
-                $depositAccount = null;
-                if (!empty($request->deposit_account_id)) {
-                    $depositAccount = DB::table('accounts')->where('id', $request->deposit_account_id)->first();
-                }
-                if (!$depositAccount) {
-                    $chequeAcc = DB::table('accounts')
-                        ->where('account_code', 'CHQ-001')
-                        ->orWhereRaw('LOWER(title) LIKE ?', ['%cheques in hand%'])
-                        ->first();
-
-                    if (!$chequeAcc) {
-                        $head = \App\Models\AccountHead::whereRaw('LOWER(name) LIKE ?', ['%bank%'])
-                            ->orWhereRaw('LOWER(name) LIKE ?', ['%cash%'])
-                            ->orWhereRaw('LOWER(name) LIKE ?', ['%asset%'])
-                            ->first();
-
-                        if (!$head) {
-                            $head = \App\Models\AccountHead::create([
-                                'name' => 'Bank & Cheque Clearing',
-                                'opening_balance' => 0
-                            ]);
-                        }
-
-                        $chequeAccId = DB::table('accounts')->insertGetId([
-                            'title' => 'Cheques in Hand',
-                            'account_code' => 'CHQ-001',
-                            'head_id' => $head->id,
-                            'type' => 'Debit',
-                            'status' => 1,
-                            'created_at' => now(),
-                            'updated_at' => now(),
-                        ]);
-                        $depositAccount = DB::table('accounts')->where('id', $chequeAccId)->first();
-                    } else {
-                        $depositAccount = $chequeAcc;
-                    }
-                }
-            } else {
-                $depositAccount = null;
-                if (!empty($request->deposit_account_id)) {
-                    $depositAccount = DB::table('accounts')->where('id', $request->deposit_account_id)->first();
-                }
-                if (!$depositAccount && $cashReceived > 0) {
-                    return response()->json(['success' => false, 'message' => 'Please select the Deposit Account (Cash/Bank).'], 422);
-                }
-                if (!$depositAccount) {
-                    $depositAccount = DB::table('accounts')->where('status', 1)->first();
-                }
+            $depositAccount = $this->resolveReceiveDepositAccount($request, $paymentMode, $cashReceived);
+            if ($depositAccount instanceof \Illuminate\Http\JsonResponse) {
+                DB::rollBack();
+                return $depositAccount;
             }
 
-            // Primary reference (prefer cheque # when in cheque mode)
             $primaryRef = ($paymentMode === 'Cheque' && $chequeNo) ? $chequeNo : $referenceNo;
 
-            // Generate RVID
             $lastRec = DB::table('receipts_vouchers')->latest('id')->first();
             $nextId = $lastRec ? $lastRec->id + 1 : 1;
             $rvid = $request->rvid ?: ('RM-' . str_pad($nextId, 6, '0', STR_PAD_LEFT));
 
-            // Allocations: array of [sale_id => allocated_amount]
-            $allocations = $request->input('allocations', []);
-            $settledInvoices = [];
-            $totalAllocated = 0;
+            $allocResult = $this->applyReceiveInvoiceAllocations($request->input('allocations', []), $customerId);
+            $narrationList = $this->buildReceiveNarration(
+                $remarks,
+                $cashReceived,
+                $taxAmount,
+                $discountAmount,
+                $totalSettlement,
+                $paymentMode,
+                $chequeNo,
+                $chequeDate,
+                $chequeBank,
+                $referenceNo,
+                $allocResult['settledInvoices']
+            );
 
-            if (is_array($allocations)) {
-                foreach ($allocations as $saleId => $allocatedAmt) {
-                    $allocatedAmt = (float) $allocatedAmt;
-                    if ($allocatedAmt > 0) {
-                        if (str_starts_with((string)$saleId, 'ob_')) {
-                            $settledInvoices[] = "Opening/Prior Due (PKR " . number_format($allocatedAmt, 2) . ")";
-                            $totalAllocated += $allocatedAmt;
-                            continue;
-                        }
-                        $sale = \App\Models\Sale::find($saleId);
-                        if ($sale && $sale->customer_id == $customerId) {
-                            $sale->cash = (float)($sale->cash ?? 0) + $allocatedAmt;
-                            $sale->save();
-                            $invNum = $sale->invoice_no ?: ('INV-' . str_pad($sale->id, 4, '0', STR_PAD_LEFT));
-                            $settledInvoices[] = "{$invNum} (PKR " . number_format($allocatedAmt, 2) . ")";
-                            $totalAllocated += $allocatedAmt;
-                        }
-                    }
-                }
-            }
+            $attachmentPath = $this->handleVoucherAttachmentUpload($request, null);
 
-            $chequeInfo = [];
-            if ($paymentMode === 'Cheque') {
-                if ($chequeNo) $chequeInfo[] = "Chq #: {$chequeNo}";
-                if ($chequeDate) $chequeInfo[] = "Date: {$chequeDate}";
-                if ($chequeBank) $chequeInfo[] = "Bank: {$chequeBank}";
-            }
-
-            $breakdownParts = ["Received: PKR " . number_format($cashReceived, 2)];
-            if ($taxAmount > 0) {
-                $breakdownParts[] = "Tax WHT: PKR " . number_format($taxAmount, 2);
-            }
-            if ($discountAmount > 0) {
-                $breakdownParts[] = "Discount: PKR " . number_format($discountAmount, 2);
-            }
-            if ($taxAmount > 0 || $discountAmount > 0) {
-                $breakdownParts[] = "Total Settle: PKR " . number_format($totalSettlement, 2);
-            }
-
-            $narrationParts = [];
-            if ($remarks) {
-                $narrationParts[] = $remarks;
-            }
-            $narrationParts[] = implode(' | ', $breakdownParts);
-
-            if (!empty($chequeInfo)) {
-                $narrationParts[] = "Cheque (" . implode(', ', $chequeInfo) . ")";
-            } elseif ($referenceNo) {
-                $narrationParts[] = "Ref: {$referenceNo}";
-            }
-
-            if (!empty($settledInvoices)) {
-                $narrationParts[] = "Invoices Settled: " . implode(', ', $settledInvoices);
-            } else {
-                $narrationParts[] = "Payment Received from Customer";
-            }
-            $narrationList = implode(' | ', $narrationParts);
-
-            // Handle Attachment Upload
-            $attachmentPath = null;
-            if ($request->hasFile('attachment')) {
-                $file = $request->file('attachment');
-                $filename = time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
-                $file->move(public_path('uploads/attachments'), $filename);
-                $attachmentPath = $filename;
-            }
-
-            // 1. Create ReceiptsVoucher record for legacy print/history compatibility
             $recVoucher = \App\Models\ReceiptsVoucher::create([
                 'rvid' => $rvid,
                 'receipt_date' => $paymentDate,
@@ -3365,52 +3464,19 @@ class VoucherController extends Controller
                 'total_amount' => $totalSettlement,
             ]);
 
-            // 2. Accounts & Voucher Master (GL Posting: Debit Cash/Bank, Debit Tax, Debit Discount, Credit AR)
             $balanceService = app(\App\Services\BalanceService::class);
-            $creditAccountId = $balanceService->getAccountsReceivableId();
+            $v2Lines = $this->buildReceiveVoucherLines(
+                $depositAccount,
+                $paymentMode,
+                $cashReceived,
+                $taxAmount,
+                $discountAmount,
+                $totalSettlement,
+                $balanceService
+            );
+
             $v2Master = null;
-
-            if ($creditAccountId) {
-                $v2Lines = [];
-
-                if ($cashReceived > 0 && $depositAccount) {
-                    $v2Lines[] = [
-                        'account_id' => $depositAccount->id,
-                        'debit' => $cashReceived,
-                        'credit' => 0,
-                        'narration' => "Deposit via {$paymentMode}",
-                    ];
-                }
-
-                if ($taxAmount > 0) {
-                    $taxAccountId = $balanceService->getTaxDeductedReceivableAccountId();
-                    $v2Lines[] = [
-                        'account_id' => $taxAccountId,
-                        'debit' => $taxAmount,
-                        'credit' => 0,
-                        'narration' => "Tax Deducted (WHT)",
-                    ];
-                }
-
-                if ($discountAmount > 0) {
-                    $discAccountId = $balanceService->getDiscountAllowedAccountId();
-                    $v2Lines[] = [
-                        'account_id' => $discAccountId,
-                        'debit' => $discountAmount,
-                        'credit' => 0,
-                        'narration' => "Discount Allowed",
-                    ];
-                }
-
-                if ($totalSettlement > 0) {
-                    $v2Lines[] = [
-                        'account_id' => $creditAccountId,
-                        'debit' => 0,
-                        'credit' => $totalSettlement,
-                        'narration' => "Credit Settlement",
-                    ];
-                }
-
+            if (!empty($v2Lines)) {
                 $v2Master = app(\App\Services\VoucherService::class)->createVoucher([
                     'voucher_type' => 'receipt',
                     'date' => $paymentDate,
@@ -3431,24 +3497,20 @@ class VoucherController extends Controller
                 }
             }
 
-            // 3. Customer Ledger
-            $balanceService = app(\App\Services\BalanceService::class);
             $prevBal = $balanceService->getCustomerBalance($customerId);
-
             \App\Models\CustomerLedger::create([
                 'customer_id'      => $customerId,
                 'admin_or_user_id' => auth()->id(),
-                'previous_balance' => $prevBal,
+                'previous_balance' => $prevBal + $totalSettlement,
                 'opening_balance'  => 0,
-                'closing_balance'  => $prevBal - $totalSettlement,
-                'description'      => "Receive Payment {$rvid}: " . $narrationList,
+                'closing_balance'  => $prevBal,
+                'description'      => "Receive Payment {$rvid}" . ($v2Master ? " ({$v2Master->voucher_no})" : '') . ": " . $narrationList,
             ]);
 
             \App\Models\Customer::where('id', $customerId)->update([
-                'previous_balance' => $prevBal - $totalSettlement
+                'previous_balance' => $prevBal
             ]);
 
-            // 4. Cheque Tracking for Inward Cheques
             if ($paymentMode === 'Cheque') {
                 \App\Models\Cheque::create([
                     'type' => 'inward',
@@ -3486,12 +3548,299 @@ class VoucherController extends Controller
         }
     }
 
-    public function getCustomerUnpaidInvoices($customerId)
+    /**
+     * Update an Existing Receive Payment Voucher cleanly (reverses old GL/allocations/ledger and reposts).
+     */
+    public function updateReceivePayment(Request $request, $id)
+    {
+        $request->validate([
+            'customer_id' => 'required',
+            'payment_date' => 'required|date',
+            'deposit_account_id' => 'nullable',
+            'total_amount' => 'nullable|numeric|min:0',
+            'tax_amount' => 'nullable|numeric|min:0',
+            'discount_amount' => 'nullable|numeric|min:0',
+        ]);
+
+        DB::beginTransaction();
+        try {
+            $voucherMaster = \App\Models\VoucherMaster::where('id', $id)
+                ->where('voucher_type', \App\Models\VoucherMaster::TYPE_RECEIPT)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$voucherMaster || !$this->isEditableReceivePaymentVoucher($voucherMaster)) {
+                DB::rollBack();
+                return response()->json(['success' => false, 'message' => 'Receipt voucher not found or cannot be edited.'], 404);
+            }
+
+            $linked = $this->findLinkedReceiptRecord($voucherMaster);
+            $legacyRec = $linked['legacyVoucher'];
+            $oldPartyId = (int) $voucherMaster->party_id;
+            $oldRemarks = (string) ($voucherMaster->remarks ?? '');
+            $oldVoucherNo = (string) ($voucherMaster->voucher_no ?? '');
+            $oldCreatedAt = $voucherMaster->created_at;
+
+            $existingCheque = \App\Models\Cheque::where('voucher_master_id', $voucherMaster->id)->first();
+            if (!$existingCheque && $legacyRec) {
+                $existingCheque = \App\Models\Cheque::where('voucher_type', 'receipt_voucher')
+                    ->where('voucher_id', $legacyRec->id)
+                    ->first();
+            }
+
+            $customerId = (int) $request->customer_id;
+            $customer = DB::table('customers')->where('id', $customerId)->first();
+            if (!$customer) {
+                DB::rollBack();
+                return response()->json(['success' => false, 'message' => 'Customer not found.'], 404);
+            }
+
+            $cashReceived = (float) ($request->total_amount ?? 0);
+            $taxAmount = (float) ($request->tax_amount ?? 0);
+            $discountAmount = (float) ($request->discount_amount ?? 0);
+            $totalSettlement = $cashReceived + $taxAmount + $discountAmount;
+
+            if ($totalSettlement <= 0) {
+                DB::rollBack();
+                return response()->json(['success' => false, 'message' => 'Please enter received cash, tax deduction, or discount amount.'], 422);
+            }
+
+            $paymentMode = $request->payment_mode ?: 'Cash';
+            $referenceNo = trim((string) ($request->reference_no ?: ''));
+            $chequeNo = trim((string) ($request->cheque_no ?: ''));
+            $chequeDate = $request->cheque_date ?: '';
+            $chequeBank = trim((string) ($request->cheque_bank ?: ''));
+            $paymentDate = $request->payment_date;
+            $remarks = trim((string) ($request->remarks ?: ''));
+
+            if ($existingCheque && $existingCheque->status !== 'pending') {
+                if ($paymentMode !== 'Cheque' || abs($cashReceived - (float) $existingCheque->amount) > 0.01) {
+                    DB::rollBack();
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Yeh cheque already {$existingCheque->status} ho chuka hai. Cleared/bounced cheque ka payment mode ya cash amount direct edit nahi kiya ja sakta.",
+                    ], 422);
+                }
+            }
+
+            $depositAccount = $this->resolveReceiveDepositAccount($request, $paymentMode, $cashReceived);
+            if ($depositAccount instanceof \Illuminate\Http\JsonResponse) {
+                DB::rollBack();
+                return $depositAccount;
+            }
+
+            // STEP 1: Reverse old invoice allocations (sales.cash)
+            $oldAllocMap = $this->parseSettledAllocationsFromRemarks($oldRemarks, 'customer', $oldPartyId);
+            foreach ($oldAllocMap as $saleKey => $oldAmt) {
+                if (str_starts_with((string) $saleKey, 'ob_') || $oldAmt <= 0) {
+                    continue;
+                }
+                $oldSale = \App\Models\Sale::find($saleKey);
+                if ($oldSale) {
+                    $oldSale->cash = max(0, (float) ($oldSale->cash ?? 0) - (float) $oldAmt);
+                    $oldSale->save();
+                }
+            }
+
+            // Reverse any legacy journal entries attached directly to ReceiptsVoucher if present
+            if ($legacyRec) {
+                app(\App\Services\JournalEntryService::class)->reverseEntriesForSource($legacyRec);
+            }
+
+            // STEP 2: Apply new invoice allocations
+            $allocResult = $this->applyReceiveInvoiceAllocations($request->input('allocations', []), $customerId);
+            $rvid = $legacyRec->rvid ?? $voucherMaster->voucher_no;
+            $primaryRef = ($paymentMode === 'Cheque' && $chequeNo) ? $chequeNo : $referenceNo;
+
+            $narrationList = $this->buildReceiveNarration(
+                $remarks,
+                $cashReceived,
+                $taxAmount,
+                $discountAmount,
+                $totalSettlement,
+                $paymentMode,
+                $chequeNo,
+                $chequeDate,
+                $chequeBank,
+                $referenceNo,
+                $allocResult['settledInvoices']
+            );
+
+            $attachmentPath = $this->handleVoucherAttachmentUpload($request, $voucherMaster->attachment);
+
+            // STEP 3: Update or create legacy ReceiptsVoucher record
+            $legacyPayload = [
+                'receipt_date' => $paymentDate,
+                'type' => 'customer',
+                'party_id' => $customerId,
+                'tel' => $customer->mobile ?? '',
+                'remarks' => $narrationList,
+                'attachment' => $attachmentPath,
+                'narration_id' => json_encode(['Receive Payment - Invoices']),
+                'reference_no' => json_encode([$primaryRef]),
+                'row_account_head' => json_encode([$depositAccount->head_id ?? 1]),
+                'row_account_id' => json_encode([$depositAccount->id ?? 1]),
+                'discount_value' => json_encode([$discountAmount]),
+                'rate' => json_encode([$cashReceived]),
+                'amount' => json_encode([$cashReceived]),
+                'tax_amount' => $taxAmount,
+                'discount_amount' => $discountAmount,
+                'received_amount' => $cashReceived,
+                'total_amount' => $totalSettlement,
+            ];
+
+            if ($legacyRec) {
+                $legacyRec->update($legacyPayload);
+            } else {
+                $lastRec = DB::table('receipts_vouchers')->latest('id')->first();
+                $nextId = $lastRec ? $lastRec->id + 1 : 1;
+                $rvid = 'RM-' . str_pad($nextId, 6, '0', STR_PAD_LEFT);
+                $legacyRec = \App\Models\ReceiptsVoucher::create(array_merge($legacyPayload, [
+                    'rvid' => $rvid,
+                    'entry_date' => $voucherMaster->created_at ? $voucherMaster->created_at->format('Y-m-d') : now()->format('Y-m-d'),
+                ]));
+            }
+
+            // STEP 4: Update VoucherMaster + reverse/repost VoucherDetails & JournalEntries
+            $balanceService = app(\App\Services\BalanceService::class);
+            $v2Lines = $this->buildReceiveVoucherLines(
+                $depositAccount,
+                $paymentMode,
+                $cashReceived,
+                $taxAmount,
+                $discountAmount,
+                $totalSettlement,
+                $balanceService
+            );
+
+            app(\App\Services\VoucherService::class)->updateAndRepostVoucher($voucherMaster, [
+                'date' => $paymentDate,
+                'status' => \App\Models\VoucherMaster::STATUS_POSTED,
+                'party_type' => \App\Models\Customer::class,
+                'party_id' => $customerId,
+                'remarks' => $narrationList,
+                'tax_amount' => $taxAmount,
+                'discount_amount' => $discountAmount,
+                'net_amount' => $cashReceived,
+                'attachment' => $attachmentPath,
+            ], $v2Lines);
+
+            // STEP 5: Sync CustomerLedger & Customer.previous_balance (both old & new customer if changed)
+            $newCustomerBalance = $balanceService->getCustomerBalance($customerId);
+            $ledgerDesc = "Receive Payment {$rvid} ({$oldVoucherNo}): " . $narrationList;
+
+            $matchingOldLedger = null;
+            if ($oldPartyId) {
+                $matchingOldLedger = \App\Models\CustomerLedger::where('customer_id', $oldPartyId)
+                    ->where(function ($q) use ($rvid, $oldVoucherNo, $oldRemarks) {
+                        if ($oldVoucherNo) {
+                            $q->where('description', 'like', "%{$oldVoucherNo}%");
+                        }
+                        if ($rvid) {
+                            $q->orWhere('description', 'like', "%{$rvid}%");
+                        }
+                        if ($oldRemarks !== '') {
+                            $q->orWhere('description', 'like', '%' . $oldRemarks . '%');
+                        }
+                    })
+                    ->orderByDesc('id')
+                    ->first();
+            }
+
+            if ($matchingOldLedger && $oldPartyId === $customerId) {
+                $matchingOldLedger->update([
+                    'admin_or_user_id' => auth()->id(),
+                    'previous_balance' => $newCustomerBalance + $totalSettlement,
+                    'closing_balance' => $newCustomerBalance,
+                    'description' => $ledgerDesc,
+                ]);
+            } else {
+                if ($matchingOldLedger) {
+                    $matchingOldLedger->delete();
+                }
+                \App\Models\CustomerLedger::create([
+                    'customer_id'      => $customerId,
+                    'admin_or_user_id' => auth()->id(),
+                    'previous_balance' => $newCustomerBalance + $totalSettlement,
+                    'opening_balance'  => 0,
+                    'closing_balance'  => $newCustomerBalance,
+                    'description'      => $ledgerDesc,
+                    'created_at'       => $oldCreatedAt ?? now(),
+                ]);
+            }
+
+            \App\Models\Customer::where('id', $customerId)->update([
+                'previous_balance' => $newCustomerBalance,
+            ]);
+            if ($oldPartyId && $oldPartyId !== $customerId) {
+                \App\Models\Customer::where('id', $oldPartyId)->update([
+                    'previous_balance' => $balanceService->getCustomerBalance($oldPartyId),
+                ]);
+            }
+
+            // STEP 6: Sync Inward Cheque record
+            if ($paymentMode === 'Cheque') {
+                $chequeData = [
+                    'voucher_type' => 'receipt_voucher',
+                    'voucher_id' => $legacyRec->id,
+                    'voucher_master_id' => $voucherMaster->id,
+                    'party_type' => 'customer',
+                    'party_id' => $customerId,
+                    'cheque_no' => $chequeNo,
+                    'cheque_date' => $chequeDate,
+                    'issue_date' => $paymentDate,
+                    'amount' => $cashReceived,
+                    'bank_name' => $chequeBank,
+                ];
+                if ($existingCheque) {
+                    $existingCheque->update($chequeData);
+                } else {
+                    \App\Models\Cheque::create(array_merge($chequeData, [
+                        'type' => 'inward',
+                        'status' => 'pending',
+                        'alert_days_before' => 1,
+                        'created_by' => auth()->id(),
+                    ]));
+                }
+            } elseif ($existingCheque && $existingCheque->status === 'pending') {
+                $existingCheque->delete();
+            }
+
+            DB::commit();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Receipt voucher updated successfully!',
+                'voucher_id' => $voucherMaster->id,
+                'print_url' => route('print', $voucherMaster->id),
+                'all_vouchers_url' => route('all_recepit_vochers'),
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            \Log::error('Update Receive Payment Error: ' . $e->getMessage() . ' Trace: ' . $e->getTraceAsString());
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    public function getCustomerUnpaidInvoices($customerId, Request $request)
     {
         try {
             $customer = DB::table('customers')->where('id', $customerId)->first();
             if (!$customer) {
                 return response()->json(['success' => false, 'message' => 'Customer not found.'], 404);
+            }
+
+            $oldAllocMap = [];
+            $oldTotalSettlement = 0.0;
+            $excludeVoucherId = (int) $request->get('exclude_voucher_id', 0);
+            if ($excludeVoucherId > 0) {
+                $editVm = \App\Models\VoucherMaster::where('id', $excludeVoucherId)
+                    ->where('voucher_type', \App\Models\VoucherMaster::TYPE_RECEIPT)
+                    ->first();
+                if ($editVm && (int) $editVm->party_id === (int) $customerId) {
+                    $oldAllocMap = $this->parseSettledAllocationsFromRemarks($editVm->remarks, 'customer', (int) $customerId);
+                    $oldTotalSettlement = (float) $editVm->total_amount;
+                }
             }
 
             $sales = \App\Models\Sale::where('customer_id', $customerId)
@@ -3506,14 +3855,18 @@ class VoucherController extends Controller
 
             foreach ($sales as $sale) {
                 $totalNet = (float) ($sale->total_net > 0 ? $sale->total_net : ($sale->total_bill_amount ?? 0));
-                $paid = (float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0);
-                $due = max(0, $totalNet - $paid);
+                $rawPaid = (float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0);
+                $creditBack = (float) ($oldAllocMap[(string) $sale->id] ?? 0);
+
+                $paid = max(0, $rawPaid - $creditBack);
+                $rawDue = max(0, $totalNet - $rawPaid);
+                $due = max(0, min($totalNet, $rawDue + $creditBack));
 
                 if ($due > 0.01) {
                     $createdAt = $sale->created_at ? \Carbon\Carbon::parse($sale->created_at) : null;
                     $invDate = $createdAt ? $createdAt->format('Y-m-d') : ($sale->sale_date ?? '-');
-                    $dueDate = !empty($sale->due_date) 
-                        ? \Carbon\Carbon::parse($sale->due_date)->format('Y-m-d') 
+                    $dueDate = !empty($sale->due_date)
+                        ? \Carbon\Carbon::parse($sale->due_date)->format('Y-m-d')
                         : ($createdAt ? $createdAt->copy()->addDays(15)->format('Y-m-d') : '-');
                     $daysOld = $createdAt ? (int) $createdAt->diffInDays(now()) : 0;
 
@@ -3534,12 +3887,15 @@ class VoucherController extends Controller
                 }
             }
 
-            // Customer total ledger balance (unified from journal entries via BalanceService)
             $balanceService = app(\App\Services\BalanceService::class);
-            $totalLedgerBalance = $balanceService->getCustomerBalance($customerId);
+            $totalLedgerBalance = $balanceService->getCustomerBalance($customerId) + $oldTotalSettlement;
 
-            // If there are prior balance / opening balance dues beyond sales
+            $oldObAlloc = (float) ($oldAllocMap['ob_' . $customerId] ?? 0);
             $obDue = max(0, $totalLedgerBalance - $totalSalesDue);
+            if ($oldObAlloc > $obDue) {
+                $obDue = $oldObAlloc;
+            }
+
             if ($obDue > 0.01 || (count($invoices) === 0 && $totalLedgerBalance > 0.01)) {
                 $balanceToShow = ($obDue > 0.01) ? $obDue : $totalLedgerBalance;
                 $obDate = $customer->created_at ? \Carbon\Carbon::parse($customer->created_at)->format('Y-m-d') : now()->format('Y-m-d');
@@ -3574,59 +3930,82 @@ class VoucherController extends Controller
      */
     public function makePayment(Request $request)
     {
-        $cashBankHeadIds = DB::table('account_heads')
-            ->where(function($q) {
-                $q->whereRaw('LOWER(name) LIKE ?', ['%cash%'])
-                  ->orWhereRaw('LOWER(name) LIKE ?', ['%bank%'])
-                  ->orWhereRaw('LOWER(name) LIKE ?', ['%cheque%']);
-            })
-            ->pluck('id');
-
-        $accounts = DB::table('accounts')
-            ->where('status', 1)
-            ->where(function($q) use ($cashBankHeadIds) {
-                $q->whereIn('head_id', $cashBankHeadIds)
-                  ->orWhereRaw('LOWER(title) LIKE ?', ['%cash%'])
-                  ->orWhereRaw('LOWER(title) LIKE ?', ['%bank%']);
-            })
-            ->whereNotIn('account_code', ['AR', 'AP', 'SALES', 'PURCHASE', 'GEN-EXP', 'DISC-EXP', 'DISC-INC', 'TAX-REC', 'WHT-PAY', 'CHQ-001', 'CHQ-002'])
-            ->orderBy('title')
-            ->get();
-
-        $vendors = DB::table('vendors')
-            ->select('id', 'name', 'phone', 'opening_balance')
-            ->orderBy('name')
-            ->get();
-
-        // Calculate latest closing balance for each vendor using live BalanceService (matches Statement of Account)
-        $balanceService = app(\App\Services\BalanceService::class);
-        foreach ($vendors as $v) {
-            $ledgerData = $balanceService->getVendorLedger((int)$v->id, '2000-01-01', now()->format('Y-m-d'));
-            $bal = (float)($ledgerData['closing_balance'] ?? 0);
-            if ($bal <= 0) {
-                $bal = $balanceService->getVendorBalance((int)$v->id);
-            }
-            if ($bal <= 0) {
-                $latestLedger = DB::table('vendor_ledgers')
-                    ->where('vendor_id', $v->id)
-                    ->orderByDesc('id')
-                    ->first();
-                $bal = $latestLedger ? (float)$latestLedger->closing_balance : (float)($v->opening_balance ?? 0);
-            }
-            $v->current_balance = $bal;
-        }
+        $accounts = $this->getCashBankAccounts();
+        $vendors = $this->resolveMakePaymentVendors();
 
         $lastPay = DB::table('payment_vouchers')->latest('id')->first();
         $nextId = $lastPay ? $lastPay->id + 1 : 1;
         $nextPvid = 'PM-' . str_pad($nextId, 6, '0', STR_PAD_LEFT);
 
         $selectedVendorId = $request->get('vendor_id');
+        $isEdit = false;
+        $editVoucher = null;
+        $editData = null;
+        $editAllocations = [];
 
         return view('admin_panel.vochers.make_payment', compact(
             'accounts',
             'vendors',
             'nextPvid',
-            'selectedVendorId'
+            'selectedVendorId',
+            'isEdit',
+            'editVoucher',
+            'editData',
+            'editAllocations'
+        ));
+    }
+
+    /**
+     * Show Edit Form for an Existing Make Payment Voucher
+     */
+    public function editMakePayment($id)
+    {
+        $voucherMaster = \App\Models\VoucherMaster::where('id', $id)
+            ->where('voucher_type', \App\Models\VoucherMaster::TYPE_PAYMENT)
+            ->first();
+
+        $legacyPay = null;
+        if (!$voucherMaster) {
+            $legacyPay = PaymentVoucher::find($id);
+        }
+        $linked = $this->findLinkedPaymentRecord($voucherMaster, $legacyPay);
+        $voucherMaster = $linked['voucherMaster'];
+        $legacyPay = $linked['legacyVoucher'];
+
+        if (!$voucherMaster || !$this->isEditableMakePaymentVoucher($voucherMaster)) {
+            return redirect()->route('all_Payment_vochers')
+                ->with('error', 'This payment voucher is auto-generated or not editable from Make Payment.');
+        }
+
+        $editData = $this->extractVoucherEditState($voucherMaster, $legacyPay, 'payment');
+        $accounts = $this->getCashBankAccounts();
+        if (!empty($editData['account_id']) && !$accounts->contains('id', (int) $editData['account_id'])) {
+            $extraAccount = DB::table('accounts')->where('id', (int) $editData['account_id'])->first();
+            if ($extraAccount) {
+                $accounts->push($extraAccount);
+            }
+        }
+
+        $vendors = $this->resolveMakePaymentVendors(
+            (int) $voucherMaster->party_id,
+            (float) $editData['total_settlement']
+        );
+
+        $isEdit = true;
+        $editVoucher = $voucherMaster;
+        $nextPvid = $legacyPay->pvid ?? $voucherMaster->voucher_no;
+        $selectedVendorId = $voucherMaster->party_id;
+        $editAllocations = $editData['allocations'];
+
+        return view('admin_panel.vochers.make_payment', compact(
+            'accounts',
+            'vendors',
+            'nextPvid',
+            'selectedVendorId',
+            'isEdit',
+            'editVoucher',
+            'editData',
+            'editAllocations'
         ));
     }
 
@@ -3646,7 +4025,7 @@ class VoucherController extends Controller
 
         DB::beginTransaction();
         try {
-            $vendorId = $request->vendor_id;
+            $vendorId = (int) $request->vendor_id;
             $vendor = DB::table('vendors')->where('id', $vendorId)->first();
             if (!$vendor) {
                 return response()->json(['success' => false, 'message' => 'Vendor not found.'], 404);
@@ -3662,118 +4041,42 @@ class VoucherController extends Controller
             }
 
             $paymentMode = $request->payment_mode ?: 'Cash';
-            $referenceNo = $request->reference_no ?: '';
-            $chequeNo = $request->cheque_no ?: '';
+            $referenceNo = trim((string) ($request->reference_no ?: ''));
+            $chequeNo = trim((string) ($request->cheque_no ?: ''));
             $chequeDate = $request->cheque_date ?: '';
-            $chequeBank = $request->cheque_bank ?: '';
+            $chequeBank = trim((string) ($request->cheque_bank ?: ''));
             $paymentDate = $request->payment_date;
-            $remarks = $request->remarks ?: '';
+            $remarks = trim((string) ($request->remarks ?: ''));
 
-            if ($paymentMode === 'Cheque') {
-                if (empty($request->paid_from_account_id)) {
-                    return response()->json(['success' => false, 'message' => 'Please select the Issuing Bank Account (Checkbook Account).'], 422);
-                }
-                $paidFromAccount = DB::table('accounts')->where('id', $request->paid_from_account_id)->first();
-                if (!$paidFromAccount) {
-                    return response()->json(['success' => false, 'message' => 'Selected Issuing Bank Account not found.'], 422);
-                }
-            } else {
-                $paidFromAccount = null;
-                if (!empty($request->paid_from_account_id)) {
-                    $paidFromAccount = DB::table('accounts')->where('id', $request->paid_from_account_id)->first();
-                }
-                if (!$paidFromAccount && $cashPaid > 0) {
-                    return response()->json(['success' => false, 'message' => 'Please select the Paid From Account (Cash/Bank).'], 422);
-                }
-                if (!$paidFromAccount) {
-                    $paidFromAccount = DB::table('accounts')->where('status', 1)->first();
-                }
+            $paidFromAccount = $this->resolveMakePaidFromAccount($request, $paymentMode, $cashPaid);
+            if ($paidFromAccount instanceof \Illuminate\Http\JsonResponse) {
+                DB::rollBack();
+                return $paidFromAccount;
             }
 
-            // Primary reference (prefer cheque # when in cheque mode)
             $primaryRef = ($paymentMode === 'Cheque' && $chequeNo) ? $chequeNo : $referenceNo;
 
-            // Generate PVID
             $lastPay = DB::table('payment_vouchers')->latest('id')->first();
             $nextId = $lastPay ? $lastPay->id + 1 : 1;
             $pvid = $request->pvid ?: ('PM-' . str_pad($nextId, 6, '0', STR_PAD_LEFT));
 
-            // Allocations: array of [purchase_id => allocated_amount]
-            $allocations = $request->input('allocations', []);
-            $settledBills = [];
-            $totalAllocated = 0;
+            $allocResult = $this->applyMakeBillAllocations($request->input('allocations', []), $vendorId);
+            $narrationList = $this->buildMakeNarration(
+                $remarks,
+                $cashPaid,
+                $taxAmount,
+                $discountAmount,
+                $totalSettlement,
+                $paymentMode,
+                $chequeNo,
+                $chequeDate,
+                $chequeBank,
+                $referenceNo,
+                $allocResult['settledBills']
+            );
 
-            if (is_array($allocations)) {
-                foreach ($allocations as $purchaseId => $allocatedAmt) {
-                    $allocatedAmt = (float) $allocatedAmt;
-                    if ($allocatedAmt > 0) {
-                        if (str_starts_with((string)$purchaseId, 'ob_')) {
-                            $settledBills[] = "Opening/Prior Due (PKR " . number_format($allocatedAmt, 2) . ")";
-                            $totalAllocated += $allocatedAmt;
-                            continue;
-                        }
-                        $purchase = \App\Models\Purchase::find($purchaseId);
-                        if ($purchase && $purchase->vendor_id == $vendorId) {
-                            $newPaid = (float)($purchase->paid_amount ?? 0) + $allocatedAmt;
-                            $purchase->paid_amount = $newPaid;
-                            $purchase->due_amount = max(0, (float)$purchase->net_amount - $newPaid);
-                            $purchase->save();
+            $attachmentPath = $this->handleVoucherAttachmentUpload($request, null);
 
-                            $billNum = $purchase->invoice_no ?: ($purchase->vendor_bill_no ?: ('BILL-' . str_pad($purchase->id, 4, '0', STR_PAD_LEFT)));
-                            $settledBills[] = "{$billNum} (PKR " . number_format($allocatedAmt, 2) . ")";
-                            $totalAllocated += $allocatedAmt;
-                        }
-                    }
-                }
-            }
-
-            $chequeInfo = [];
-            if ($paymentMode === 'Cheque') {
-                if ($chequeNo) $chequeInfo[] = "Chq #: {$chequeNo}";
-                if ($chequeDate) $chequeInfo[] = "Date: {$chequeDate}";
-                if ($chequeBank) $chequeInfo[] = "Bank: {$chequeBank}";
-            }
-
-            $breakdownParts = ["Paid: PKR " . number_format($cashPaid, 2)];
-            if ($taxAmount > 0) {
-                $breakdownParts[] = "Tax WHT: PKR " . number_format($taxAmount, 2);
-            }
-            if ($discountAmount > 0) {
-                $breakdownParts[] = "Discount: PKR " . number_format($discountAmount, 2);
-            }
-            if ($taxAmount > 0 || $discountAmount > 0) {
-                $breakdownParts[] = "Total Settle: PKR " . number_format($totalSettlement, 2);
-            }
-
-            $narrationParts = [];
-            if ($remarks) {
-                $narrationParts[] = $remarks;
-            }
-            $narrationParts[] = implode(' | ', $breakdownParts);
-
-            if (!empty($chequeInfo)) {
-                $narrationParts[] = "Cheque (" . implode(', ', $chequeInfo) . ")";
-            } elseif ($referenceNo) {
-                $narrationParts[] = "Ref: {$referenceNo}";
-            }
-
-            if (!empty($settledBills)) {
-                $narrationParts[] = "Bills Settled: " . implode(', ', $settledBills);
-            } else {
-                $narrationParts[] = "Payment Made to Vendor";
-            }
-            $narrationList = implode(' | ', $narrationParts);
-
-            // Handle Attachment Upload
-            $attachmentPath = null;
-            if ($request->hasFile('attachment')) {
-                $file = $request->file('attachment');
-                $filename = time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
-                $file->move(public_path('uploads/attachments'), $filename);
-                $attachmentPath = $filename;
-            }
-
-            // 1. Create PaymentVoucher record for legacy print/history compatibility
             $payVoucher = \App\Models\PaymentVoucher::create([
                 'pvid' => $pvid,
                 'receipt_date' => $paymentDate,
@@ -3795,62 +4098,20 @@ class VoucherController extends Controller
                 'total_amount' => $totalSettlement,
             ]);
 
-            // 2. Accounts & Voucher Master (GL Posting: Debit AP, Credit Cash/Bank)
             $balanceService = app(\App\Services\BalanceService::class);
-            $debitAccountId = $balanceService->getAccountsPayableId();
+            $v2Lines = $this->buildMakeVoucherLines(
+                $paidFromAccount,
+                $paymentMode,
+                $chequeNo,
+                $cashPaid,
+                $taxAmount,
+                $discountAmount,
+                $totalSettlement,
+                $balanceService
+            );
+
             $v2Master = null;
-
-            if ($debitAccountId) {
-                $v2Lines = [];
-
-                if ($totalSettlement > 0) {
-                    $v2Lines[] = [
-                        'account_id' => $debitAccountId,
-                        'debit' => $totalSettlement,
-                        'credit' => 0,
-                        'narration' => "Debit Payable",
-                    ];
-                }
-
-                $creditGlAccountId = $paidFromAccount ? $paidFromAccount->id : null;
-                if ($paymentMode === 'Cheque') {
-                    $chqPayableAccount = DB::table('accounts')->where('account_code', 'CHQ-002')
-                        ->orWhereRaw('LOWER(title) LIKE ?', ['%cheques payable%'])
-                        ->first();
-                    if ($chqPayableAccount) {
-                        $creditGlAccountId = $chqPayableAccount->id;
-                    }
-                }
-
-                if ($cashPaid > 0 && $creditGlAccountId) {
-                    $v2Lines[] = [
-                        'account_id' => $creditGlAccountId,
-                        'debit' => 0,
-                        'credit' => $cashPaid,
-                        'narration' => ($paymentMode === 'Cheque') ? "Cheques Payable (Chq #{$chequeNo})" : "Paid via {$paymentMode}",
-                    ];
-                }
-
-                if ($taxAmount > 0) {
-                    $taxPayableAccountId = $balanceService->getTaxWithheldPayableAccountId();
-                    $v2Lines[] = [
-                        'account_id' => $taxPayableAccountId,
-                        'debit' => 0,
-                        'credit' => $taxAmount,
-                        'narration' => "Withholding Tax (WHT)",
-                    ];
-                }
-
-                if ($discountAmount > 0) {
-                    $discIncomeAccountId = $balanceService->getDiscountReceivedAccountId();
-                    $v2Lines[] = [
-                        'account_id' => $discIncomeAccountId,
-                        'debit' => 0,
-                        'credit' => $discountAmount,
-                        'narration' => "Discount Received",
-                    ];
-                }
-
+            if (!empty($v2Lines)) {
                 $v2Master = app(\App\Services\VoucherService::class)->createVoucher([
                     'voucher_type' => 'payment',
                     'date' => $paymentDate,
@@ -3871,29 +4132,15 @@ class VoucherController extends Controller
                 }
             }
 
-            // 3. Vendor Ledger
-            $liveLedger = $balanceService->getVendorLedger((int)$vendorId, '2000-01-01', now()->format('Y-m-d'));
-            $prevBal = (float)($liveLedger['closing_balance'] ?? 0);
-            if ($prevBal <= 0) {
-                $prevBal = $balanceService->getVendorBalance((int)$vendorId);
-            }
-            if ($prevBal <= 0) {
-                $latestLedger = DB::table('vendor_ledgers')
-                    ->where('vendor_id', $vendorId)
-                    ->orderByDesc('id')
-                    ->first();
-                $prevBal = $latestLedger ? (float)$latestLedger->closing_balance : (float)($vendor->opening_balance ?? 0);
-            }
-
+            $closingBal = $this->getLiveVendorClosingBalance($vendorId, $balanceService);
             \App\Models\VendorLedger::create([
                 'vendor_id'        => $vendorId,
                 'admin_or_user_id' => auth()->id(),
-                'previous_balance' => $prevBal,
+                'previous_balance' => $closingBal + $totalSettlement,
                 'opening_balance'  => 0,
-                'closing_balance'  => $prevBal - $totalSettlement, // Payment made reduces vendor payable
+                'closing_balance'  => $closingBal,
             ]);
 
-            // 4. Cheque Tracking & Auto-deduction
             if ($paymentMode === 'Cheque') {
                 $chequeRecord = \App\Models\Cheque::create([
                     'type' => 'outward',
@@ -3913,7 +4160,6 @@ class VoucherController extends Controller
                     'created_by' => auth()->id(),
                 ]);
 
-                // If cheque date is today or already passed, auto-deduct immediately
                 if ($chequeDate <= date('Y-m-d')) {
                     try {
                         app(\App\Services\ChequeAlertService::class)->autoDeductOutwardCheque($chequeRecord);
@@ -3941,12 +4187,295 @@ class VoucherController extends Controller
         }
     }
 
-    public function getVendorUnpaidBills($vendorId)
+    /**
+     * Update an Existing Make Payment Voucher cleanly (reverses old GL/allocations/ledger and reposts).
+     */
+    public function updateMakePayment(Request $request, $id)
+    {
+        $request->validate([
+            'vendor_id' => 'required',
+            'payment_date' => 'required|date',
+            'paid_from_account_id' => 'nullable',
+            'total_amount' => 'nullable|numeric|min:0',
+            'tax_amount' => 'nullable|numeric|min:0',
+            'discount_amount' => 'nullable|numeric|min:0',
+        ]);
+
+        DB::beginTransaction();
+        try {
+            $voucherMaster = \App\Models\VoucherMaster::where('id', $id)
+                ->where('voucher_type', \App\Models\VoucherMaster::TYPE_PAYMENT)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$voucherMaster || !$this->isEditableMakePaymentVoucher($voucherMaster)) {
+                DB::rollBack();
+                return response()->json(['success' => false, 'message' => 'Payment voucher not found or cannot be edited.'], 404);
+            }
+
+            $linked = $this->findLinkedPaymentRecord($voucherMaster);
+            $legacyPay = $linked['legacyVoucher'];
+            $oldPartyId = (int) $voucherMaster->party_id;
+            $oldRemarks = (string) ($voucherMaster->remarks ?? '');
+            $oldTotalSettlement = (float) $voucherMaster->total_amount;
+            $oldCreatedAt = $voucherMaster->created_at;
+
+            $existingCheque = \App\Models\Cheque::where('voucher_master_id', $voucherMaster->id)->first();
+            if (!$existingCheque && $legacyPay) {
+                $existingCheque = \App\Models\Cheque::where('voucher_type', 'payment_voucher')
+                    ->where('voucher_id', $legacyPay->id)
+                    ->first();
+            }
+
+            $vendorId = (int) $request->vendor_id;
+            $vendor = DB::table('vendors')->where('id', $vendorId)->first();
+            if (!$vendor) {
+                DB::rollBack();
+                return response()->json(['success' => false, 'message' => 'Vendor not found.'], 404);
+            }
+
+            $cashPaid = (float) ($request->total_amount ?? 0);
+            $taxAmount = (float) ($request->tax_amount ?? 0);
+            $discountAmount = (float) ($request->discount_amount ?? 0);
+            $totalSettlement = $cashPaid + $taxAmount + $discountAmount;
+
+            if ($totalSettlement <= 0) {
+                DB::rollBack();
+                return response()->json(['success' => false, 'message' => 'Please enter paid cash, tax deduction, or discount amount.'], 422);
+            }
+
+            $paymentMode = $request->payment_mode ?: 'Cash';
+            $referenceNo = trim((string) ($request->reference_no ?: ''));
+            $chequeNo = trim((string) ($request->cheque_no ?: ''));
+            $chequeDate = $request->cheque_date ?: '';
+            $chequeBank = trim((string) ($request->cheque_bank ?: ''));
+            $paymentDate = $request->payment_date;
+            $remarks = trim((string) ($request->remarks ?: ''));
+
+            if ($existingCheque && $existingCheque->status !== 'pending') {
+                if ($paymentMode !== 'Cheque'
+                    || abs($cashPaid - (float) $existingCheque->amount) > 0.01
+                    || ((int) $request->paid_from_account_id !== (int) $existingCheque->bank_account_id)
+                ) {
+                    DB::rollBack();
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Yeh cheque already {$existingCheque->status} ho chuka hai. Cleared/bounced cheque ka payment mode, bank account ya cash amount direct edit nahi kiya ja sakta.",
+                    ], 422);
+                }
+            }
+
+            $paidFromAccount = $this->resolveMakePaidFromAccount($request, $paymentMode, $cashPaid);
+            if ($paidFromAccount instanceof \Illuminate\Http\JsonResponse) {
+                DB::rollBack();
+                return $paidFromAccount;
+            }
+
+            // STEP 1: Reverse old purchase bill allocations
+            $oldAllocMap = $this->parseSettledAllocationsFromRemarks($oldRemarks, 'vendor', $oldPartyId);
+            foreach ($oldAllocMap as $purchKey => $oldAmt) {
+                if (str_starts_with((string) $purchKey, 'ob_') || $oldAmt <= 0) {
+                    continue;
+                }
+                $oldPurchase = \App\Models\Purchase::find($purchKey);
+                if ($oldPurchase) {
+                    $newPaid = max(0, (float) ($oldPurchase->paid_amount ?? 0) - (float) $oldAmt);
+                    $oldPurchase->paid_amount = $newPaid;
+                    $oldPurchase->due_amount = max(0, (float) $oldPurchase->net_amount - $newPaid);
+                    $oldPurchase->save();
+                }
+            }
+
+            // Reverse any legacy journal entries attached directly to PaymentVoucher if present
+            if ($legacyPay) {
+                app(\App\Services\JournalEntryService::class)->reverseEntriesForSource($legacyPay);
+            }
+
+            // STEP 2: Apply new purchase bill allocations
+            $allocResult = $this->applyMakeBillAllocations($request->input('allocations', []), $vendorId);
+            $pvid = $legacyPay->pvid ?? $voucherMaster->voucher_no;
+            $primaryRef = ($paymentMode === 'Cheque' && $chequeNo) ? $chequeNo : $referenceNo;
+
+            $narrationList = $this->buildMakeNarration(
+                $remarks,
+                $cashPaid,
+                $taxAmount,
+                $discountAmount,
+                $totalSettlement,
+                $paymentMode,
+                $chequeNo,
+                $chequeDate,
+                $chequeBank,
+                $referenceNo,
+                $allocResult['settledBills']
+            );
+
+            $attachmentPath = $this->handleVoucherAttachmentUpload($request, $voucherMaster->attachment);
+
+            // STEP 3: Update or create legacy PaymentVoucher record
+            $legacyPayload = [
+                'receipt_date' => $paymentDate,
+                'type' => json_encode(['vendor']),
+                'party_id' => json_encode([$vendorId]),
+                'remarks' => $narrationList,
+                'attachment' => $attachmentPath,
+                'narration_id' => json_encode(['Pay Bill - Purchase Settlement']),
+                'reference_no' => json_encode([$primaryRef]),
+                'row_account_head' => $paidFromAccount->head_id ?? 1,
+                'row_account_id' => $paidFromAccount->id ?? 1,
+                'discount_value' => json_encode([$discountAmount]),
+                'rate' => json_encode([$cashPaid]),
+                'amount' => json_encode([$cashPaid]),
+                'tax_amount' => $taxAmount,
+                'discount_amount' => $discountAmount,
+                'paid_amount' => $cashPaid,
+                'total_amount' => $totalSettlement,
+            ];
+
+            if ($legacyPay) {
+                $legacyPay->update($legacyPayload);
+            } else {
+                $lastPay = DB::table('payment_vouchers')->latest('id')->first();
+                $nextId = $lastPay ? $lastPay->id + 1 : 1;
+                $pvid = 'PM-' . str_pad($nextId, 6, '0', STR_PAD_LEFT);
+                $legacyPay = \App\Models\PaymentVoucher::create(array_merge($legacyPayload, [
+                    'pvid' => $pvid,
+                    'entry_date' => $voucherMaster->created_at ? $voucherMaster->created_at->format('Y-m-d') : now()->format('Y-m-d'),
+                ]));
+            }
+
+            // STEP 4: Update VoucherMaster + reverse/repost VoucherDetails & JournalEntries
+            $balanceService = app(\App\Services\BalanceService::class);
+            $v2Lines = $this->buildMakeVoucherLines(
+                $paidFromAccount,
+                $paymentMode,
+                $chequeNo,
+                $cashPaid,
+                $taxAmount,
+                $discountAmount,
+                $totalSettlement,
+                $balanceService
+            );
+
+            app(\App\Services\VoucherService::class)->updateAndRepostVoucher($voucherMaster, [
+                'date' => $paymentDate,
+                'status' => \App\Models\VoucherMaster::STATUS_POSTED,
+                'party_type' => \App\Models\Vendor::class,
+                'party_id' => $vendorId,
+                'remarks' => $narrationList,
+                'tax_amount' => $taxAmount,
+                'discount_amount' => $discountAmount,
+                'net_amount' => $cashPaid,
+                'attachment' => $attachmentPath,
+            ], $v2Lines);
+
+            // STEP 5: Sync VendorLedger snapshot
+            $newClosingBal = $this->getLiveVendorClosingBalance($vendorId, $balanceService);
+            $matchingOldVendorLedger = null;
+            if ($oldPartyId && $oldCreatedAt) {
+                $winStart = $oldCreatedAt->copy()->subSeconds(5)->format('Y-m-d H:i:s');
+                $winEnd = $oldCreatedAt->copy()->addSeconds(5)->format('Y-m-d H:i:s');
+                $matchingOldVendorLedger = \App\Models\VendorLedger::where('vendor_id', $oldPartyId)
+                    ->whereBetween('created_at', [$winStart, $winEnd])
+                    ->whereRaw('ABS((previous_balance - closing_balance) - ?) < 0.05', [$oldTotalSettlement])
+                    ->orderByDesc('id')
+                    ->first();
+            }
+
+            if ($matchingOldVendorLedger && $oldPartyId === $vendorId) {
+                $matchingOldVendorLedger->update([
+                    'admin_or_user_id' => auth()->id(),
+                    'previous_balance' => $newClosingBal + $totalSettlement,
+                    'closing_balance' => $newClosingBal,
+                ]);
+            } else {
+                if ($matchingOldVendorLedger) {
+                    $matchingOldVendorLedger->delete();
+                }
+                \App\Models\VendorLedger::create([
+                    'vendor_id'        => $vendorId,
+                    'admin_or_user_id' => auth()->id(),
+                    'previous_balance' => $newClosingBal + $totalSettlement,
+                    'opening_balance'  => 0,
+                    'closing_balance'  => $newClosingBal,
+                    'created_at'       => $oldCreatedAt ?? now(),
+                ]);
+            }
+
+            // STEP 6: Sync Outward Cheque record
+            if ($paymentMode === 'Cheque') {
+                $chequeData = [
+                    'voucher_type' => 'payment_voucher',
+                    'voucher_id' => $legacyPay->id,
+                    'voucher_master_id' => $voucherMaster->id,
+                    'party_type' => 'vendor',
+                    'party_id' => $vendorId,
+                    'cheque_no' => $chequeNo,
+                    'cheque_date' => $chequeDate,
+                    'issue_date' => $paymentDate,
+                    'amount' => $cashPaid,
+                    'bank_name' => $chequeBank ?: ($paidFromAccount ? $paidFromAccount->title : null),
+                    'bank_account_id' => $paidFromAccount ? $paidFromAccount->id : null,
+                    'alert_days_before' => (int) ($request->alert_days_before ?? 5),
+                ];
+
+                if ($existingCheque) {
+                    $existingCheque->update($chequeData);
+                    $chequeRecord = $existingCheque;
+                } else {
+                    $chequeRecord = \App\Models\Cheque::create(array_merge($chequeData, [
+                        'type' => 'outward',
+                        'status' => 'pending',
+                        'created_by' => auth()->id(),
+                    ]));
+                }
+
+                if ($chequeRecord->status === 'pending' && $chequeDate <= date('Y-m-d')) {
+                    try {
+                        app(\App\Services\ChequeAlertService::class)->autoDeductOutwardCheque($chequeRecord);
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::warning("Immediate auto-deduct error on edit: " . $e->getMessage());
+                    }
+                }
+            } elseif ($existingCheque && $existingCheque->status === 'pending') {
+                $existingCheque->delete();
+            }
+
+            DB::commit();
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Payment voucher updated successfully!',
+                'voucher_id' => $voucherMaster->id,
+                'print_url' => route('Paymentprint', $voucherMaster->id),
+                'all_vouchers_url' => route('all_Payment_vochers'),
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            \Log::error('Update Make Payment Error: ' . $e->getMessage() . ' Trace: ' . $e->getTraceAsString());
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+        }
+    }
+
+    public function getVendorUnpaidBills($vendorId, Request $request)
     {
         try {
             $vendor = DB::table('vendors')->where('id', $vendorId)->first();
             if (!$vendor) {
                 return response()->json(['success' => false, 'message' => 'Vendor not found.'], 404);
+            }
+
+            $oldAllocMap = [];
+            $oldTotalSettlement = 0.0;
+            $excludeVoucherId = (int) $request->get('exclude_voucher_id', 0);
+            if ($excludeVoucherId > 0) {
+                $editVm = \App\Models\VoucherMaster::where('id', $excludeVoucherId)
+                    ->where('voucher_type', \App\Models\VoucherMaster::TYPE_PAYMENT)
+                    ->first();
+                if ($editVm && (int) $editVm->party_id === (int) $vendorId) {
+                    $oldAllocMap = $this->parseSettledAllocationsFromRemarks($editVm->remarks, 'vendor', (int) $vendorId);
+                    $oldTotalSettlement = (float) $editVm->total_amount;
+                }
             }
 
             $purchases = \App\Models\Purchase::where('vendor_id', $vendorId)
@@ -3959,13 +4488,16 @@ class VoucherController extends Controller
 
             foreach ($purchases as $purchase) {
                 $net = (float) $purchase->net_amount;
-                $paid = (float) $purchase->paid_amount;
-                $due = (float) $purchase->due_amount;
+                $rawPaid = (float) $purchase->paid_amount;
+                $rawDue = (float) $purchase->due_amount;
 
-                // Fallback in case due_amount wasn't populated
-                if ($due <= 0 && ($net - $paid) > 0.01) {
-                    $due = max(0, $net - $paid);
+                if ($rawDue <= 0 && ($net - $rawPaid) > 0.01) {
+                    $rawDue = max(0, $net - $rawPaid);
                 }
+
+                $creditBack = (float) ($oldAllocMap[(string) $purchase->id] ?? 0);
+                $paid = max(0, $rawPaid - $creditBack);
+                $due = max(0, min($net, $rawDue + $creditBack));
 
                 if ($due > 0.01) {
                     $billNo = $purchase->invoice_no ?: ($purchase->vendor_bill_no ?: ('BILL-' . str_pad($purchase->id, 4, '0', STR_PAD_LEFT)));
@@ -3991,23 +4523,15 @@ class VoucherController extends Controller
                 }
             }
 
-            // Vendor total ledger balance using live BalanceService (matches Statement of Account)
             $balanceService = app(\App\Services\BalanceService::class);
-            $ledgerData = $balanceService->getVendorLedger((int)$vendorId, '2000-01-01', now()->format('Y-m-d'));
-            $totalLedgerBalance = (float)($ledgerData['closing_balance'] ?? 0);
-            if ($totalLedgerBalance <= 0) {
-                $totalLedgerBalance = $balanceService->getVendorBalance((int)$vendorId);
-            }
-            if ($totalLedgerBalance <= 0) {
-                $latestLedger = DB::table('vendor_ledgers')
-                    ->where('vendor_id', $vendorId)
-                    ->orderByDesc('id')
-                    ->first();
-                $totalLedgerBalance = $latestLedger ? (float)$latestLedger->closing_balance : (float)($vendor->opening_balance ?? 0);
+            $totalLedgerBalance = $this->getLiveVendorClosingBalance((int) $vendorId, $balanceService) + $oldTotalSettlement;
+
+            $oldObAlloc = (float) ($oldAllocMap['ob_' . $vendorId] ?? 0);
+            $obDue = max(0, $totalLedgerBalance - $totalPurchasesDue);
+            if ($oldObAlloc > $obDue) {
+                $obDue = $oldObAlloc;
             }
 
-            // If there are prior balance / opening balance dues beyond purchases
-            $obDue = max(0, $totalLedgerBalance - $totalPurchasesDue);
             if ($obDue > 0.01 || (count($bills) === 0 && $totalLedgerBalance > 0.01)) {
                 $balanceToShow = ($obDue > 0.01) ? $obDue : $totalLedgerBalance;
                 $obDate = $vendor->created_at ? \Carbon\Carbon::parse($vendor->created_at)->format('Y-m-d') : now()->format('Y-m-d');
@@ -4035,6 +4559,842 @@ class VoucherController extends Controller
             \Log::error('getVendorUnpaidBills error: ' . $e->getMessage());
             return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
         }
+    }
+
+    // ==================== PRIVATE RECEIVE / MAKE PAYMENT HELPERS ====================
+
+    private function isEditableReceivePaymentVoucher(object $voucherMaster): bool
+    {
+        if (($voucherMaster->voucher_type ?? '') !== \App\Models\VoucherMaster::TYPE_RECEIPT) {
+            return false;
+        }
+        $remarks = trim((string) ($voucherMaster->remarks ?? ''));
+        if (str_starts_with($remarks, 'Auto-Receipt')) {
+            return false;
+        }
+        return str_contains((string) ($voucherMaster->party_type ?? ''), 'Customer') && !empty($voucherMaster->party_id);
+    }
+
+    private function isEditableMakePaymentVoucher(object $voucherMaster): bool
+    {
+        if (($voucherMaster->voucher_type ?? '') !== \App\Models\VoucherMaster::TYPE_PAYMENT) {
+            return false;
+        }
+        $remarks = trim((string) ($voucherMaster->remarks ?? ''));
+        if (str_starts_with($remarks, 'Auto-Payment') || str_starts_with($remarks, 'Refund for Return')) {
+            return false;
+        }
+        return str_contains((string) ($voucherMaster->party_type ?? ''), 'Vendor') && !empty($voucherMaster->party_id);
+    }
+
+    private function getCashBankAccounts()
+    {
+        $cashBankHeadIds = DB::table('account_heads')
+            ->where(function ($q) {
+                $q->whereRaw('LOWER(name) LIKE ?', ['%cash%'])
+                  ->orWhereRaw('LOWER(name) LIKE ?', ['%bank%'])
+                  ->orWhereRaw('LOWER(name) LIKE ?', ['%cheque%']);
+            })
+            ->pluck('id');
+
+        return DB::table('accounts')
+            ->where('status', 1)
+            ->where(function ($q) use ($cashBankHeadIds) {
+                $q->whereIn('head_id', $cashBankHeadIds)
+                  ->orWhereRaw('LOWER(title) LIKE ?', ['%cash%'])
+                  ->orWhereRaw('LOWER(title) LIKE ?', ['%bank%']);
+            })
+            ->whereNotIn('account_code', ['AR', 'AP', 'SALES', 'PURCHASE', 'GEN-EXP', 'DISC-EXP', 'DISC-INC', 'TAX-REC', 'WHT-PAY', 'CHQ-001', 'CHQ-002'])
+            ->orderBy('title')
+            ->get();
+    }
+
+    private function resolveReceivePaymentCustomers(?int $extraCustomerId = null, float $extraDueBack = 0.0)
+    {
+        $customers = DB::table('customers')
+            ->select('id', 'customer_name', 'mobile', 'opening_balance', 'customer_type')
+            ->orderBy('customer_name')
+            ->get();
+
+        $balanceService = app(\App\Services\BalanceService::class);
+        foreach ($customers as $c) {
+            $bal = $balanceService->getCustomerBalance($c->id);
+            if ($extraCustomerId && (int) $c->id === $extraCustomerId) {
+                $bal += $extraDueBack;
+            }
+            $c->current_balance = $bal;
+        }
+
+        return $customers;
+    }
+
+    private function resolveMakePaymentVendors(?int $extraVendorId = null, float $extraDueBack = 0.0)
+    {
+        $vendors = DB::table('vendors')
+            ->select('id', 'name', 'phone', 'opening_balance')
+            ->orderBy('name')
+            ->get();
+
+        $balanceService = app(\App\Services\BalanceService::class);
+        foreach ($vendors as $v) {
+            $bal = $this->getLiveVendorClosingBalance((int) $v->id, $balanceService);
+            if ($extraVendorId && (int) $v->id === $extraVendorId) {
+                $bal += $extraDueBack;
+            }
+            $v->current_balance = $bal;
+        }
+
+        return $vendors;
+    }
+
+    private function getLiveVendorClosingBalance(int $vendorId, \App\Services\BalanceService $balanceService): float
+    {
+        $ledgerData = $balanceService->getVendorLedger($vendorId, '2000-01-01', now()->format('Y-m-d'));
+        $bal = (float) ($ledgerData['closing_balance'] ?? 0);
+        if ($bal <= 0) {
+            $bal = $balanceService->getVendorBalance($vendorId);
+        }
+        if ($bal <= 0) {
+            $latestLedger = DB::table('vendor_ledgers')
+                ->where('vendor_id', $vendorId)
+                ->orderByDesc('id')
+                ->first();
+            if ($latestLedger) {
+                $bal = (float) $latestLedger->closing_balance;
+            } else {
+                $bal = (float) (DB::table('vendors')->where('id', $vendorId)->value('opening_balance') ?? 0);
+            }
+        }
+        return $bal;
+    }
+
+    private function findLinkedReceiptRecord(?\App\Models\VoucherMaster $vm = null, ?ReceiptsVoucher $rv = null): array
+    {
+        if ($vm && !$rv) {
+            $chq = \App\Models\Cheque::where('voucher_master_id', $vm->id)->where('voucher_type', 'receipt_voucher')->first();
+            if ($chq && $chq->voucher_id) {
+                $rv = ReceiptsVoucher::find($chq->voucher_id);
+            }
+            if (!$rv) {
+                $rv = ReceiptsVoucher::where('rvid', $vm->voucher_no)
+                    ->orWhere('remarks', 'like', "%{$vm->voucher_no}%")
+                    ->first();
+            }
+            if (!$rv && preg_match('/Ref:\s*([^)]+)/', $vm->remarks ?? '', $m)) {
+                $rv = ReceiptsVoucher::where('rvid', trim($m[1]))->first();
+            }
+            if (!$rv && $vm->party_id) {
+                $dateStr = $vm->date ? $vm->date->format('Y-m-d') : null;
+                $q = ReceiptsVoucher::where('type', 'customer')
+                    ->where('party_id', (string) $vm->party_id)
+                    ->where('total_amount', $vm->total_amount);
+                if ($dateStr) {
+                    $q->whereDate('receipt_date', $dateStr);
+                }
+                if (!empty($vm->remarks)) {
+                    $q->where('remarks', $vm->remarks);
+                }
+                $createdStr = $vm->created_at ? $vm->created_at->format('Y-m-d H:i:s') : now()->format('Y-m-d H:i:s');
+                $rv = $q->orderByRaw('ABS(TIMESTAMPDIFF(SECOND, created_at, ?)) ASC', [$createdStr])->first();
+            }
+        } elseif ($rv && !$vm) {
+            $chq = \App\Models\Cheque::where('voucher_type', 'receipt_voucher')->where('voucher_id', $rv->id)->first();
+            if ($chq && $chq->voucher_master_id) {
+                $vm = \App\Models\VoucherMaster::find($chq->voucher_master_id);
+            }
+            if (!$vm) {
+                $vm = \App\Models\VoucherMaster::where('voucher_type', \App\Models\VoucherMaster::TYPE_RECEIPT)
+                    ->where(function ($q) use ($rv) {
+                        $q->where('voucher_no', $rv->rvid)
+                          ->orWhere('remarks', 'like', "%{$rv->rvid}%");
+                    })
+                    ->first();
+            }
+            if (!$vm && $rv->party_id) {
+                $createdStr = $rv->created_at ? $rv->created_at->format('Y-m-d H:i:s') : now()->format('Y-m-d H:i:s');
+                $vm = \App\Models\VoucherMaster::where('voucher_type', \App\Models\VoucherMaster::TYPE_RECEIPT)
+                    ->where('party_type', \App\Models\Customer::class)
+                    ->where('party_id', (int) $rv->party_id)
+                    ->whereDate('date', $rv->receipt_date)
+                    ->where('total_amount', $rv->total_amount)
+                    ->where('remarks', $rv->remarks)
+                    ->orderByRaw('ABS(TIMESTAMPDIFF(SECOND, created_at, ?)) ASC', [$createdStr])
+                    ->first();
+            }
+        }
+
+        return ['voucherMaster' => $vm, 'legacyVoucher' => $rv];
+    }
+
+    private function findLinkedPaymentRecord(?\App\Models\VoucherMaster $vm = null, ?PaymentVoucher $pv = null): array
+    {
+        if ($vm && !$pv) {
+            $chq = \App\Models\Cheque::where('voucher_master_id', $vm->id)->where('voucher_type', 'payment_voucher')->first();
+            if ($chq && $chq->voucher_id) {
+                $pv = PaymentVoucher::find($chq->voucher_id);
+            }
+            if (!$pv) {
+                $pv = PaymentVoucher::where('pvid', $vm->voucher_no)
+                    ->orWhere('remarks', 'like', "%{$vm->voucher_no}%")
+                    ->first();
+            }
+            if (!$pv && preg_match('/Ref:\s*([^)]+)/', $vm->remarks ?? '', $m)) {
+                $pv = PaymentVoucher::where('pvid', trim($m[1]))->first();
+            }
+            if (!$pv && $vm->party_id) {
+                $dateStr = $vm->date ? $vm->date->format('Y-m-d') : null;
+                $pid = (string) $vm->party_id;
+                $q = PaymentVoucher::where(function ($sub) use ($pid) {
+                    $sub->where('party_id', $pid)
+                        ->orWhere('party_id', 'like', '%"' . $pid . '"%')
+                        ->orWhere('party_id', 'like', '%[' . $pid . ']%');
+                })->where('total_amount', $vm->total_amount);
+                if ($dateStr) {
+                    $q->whereDate('receipt_date', $dateStr);
+                }
+                if (!empty($vm->remarks)) {
+                    $q->where('remarks', $vm->remarks);
+                }
+                $createdStr = $vm->created_at ? $vm->created_at->format('Y-m-d H:i:s') : now()->format('Y-m-d H:i:s');
+                $pv = $q->orderByRaw('ABS(TIMESTAMPDIFF(SECOND, created_at, ?)) ASC', [$createdStr])->first();
+            }
+        } elseif ($pv && !$vm) {
+            $chq = \App\Models\Cheque::where('voucher_type', 'payment_voucher')->where('voucher_id', $pv->id)->first();
+            if ($chq && $chq->voucher_master_id) {
+                $vm = \App\Models\VoucherMaster::find($chq->voucher_master_id);
+            }
+            if (!$vm) {
+                $vm = \App\Models\VoucherMaster::where('voucher_type', \App\Models\VoucherMaster::TYPE_PAYMENT)
+                    ->where(function ($q) use ($pv) {
+                        $q->where('voucher_no', $pv->pvid)
+                          ->orWhere('remarks', 'like', "%{$pv->pvid}%");
+                    })
+                    ->first();
+            }
+            if (!$vm && $pv->party_id) {
+                $decodedIds = json_decode($pv->party_id, true);
+                $pid = is_array($decodedIds) ? (int) ($decodedIds[0] ?? 0) : (int) $pv->party_id;
+                if ($pid > 0) {
+                    $createdStr = $pv->created_at ? $pv->created_at->format('Y-m-d H:i:s') : now()->format('Y-m-d H:i:s');
+                    $vm = \App\Models\VoucherMaster::where('voucher_type', \App\Models\VoucherMaster::TYPE_PAYMENT)
+                        ->where('party_type', \App\Models\Vendor::class)
+                        ->where('party_id', $pid)
+                        ->whereDate('date', $pv->receipt_date)
+                        ->where('total_amount', $pv->total_amount)
+                        ->where('remarks', $pv->remarks)
+                        ->orderByRaw('ABS(TIMESTAMPDIFF(SECOND, created_at, ?)) ASC', [$createdStr])
+                        ->first();
+                }
+            }
+        }
+
+        return ['voucherMaster' => $vm, 'legacyVoucher' => $pv];
+    }
+
+    private function parseSettledAllocationsFromRemarks(?string $remarks, string $mode, int $partyId): array
+    {
+        $map = [];
+        if (empty($remarks) || $partyId <= 0) {
+            return $map;
+        }
+
+        $keyword = ($mode === 'vendor') ? 'Bills Settled:' : 'Invoices Settled:';
+        $pos = stripos($remarks, $keyword);
+        if ($pos === false) {
+            return $map;
+        }
+
+        $settledSegment = substr($remarks, $pos + strlen($keyword));
+        if (preg_match_all('/([^,|]+?)\s*\(PKR\s*([\d,]+\.?\d*)\)/i', $settledSegment, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $m) {
+                $label = trim($m[1]);
+                $amt = (float) str_replace(',', '', $m[2]);
+                if ($amt <= 0 || $label === '') {
+                    continue;
+                }
+
+                if (stripos($label, 'Opening/Prior Due') !== false) {
+                    $key = 'ob_' . $partyId;
+                    $map[$key] = ($map[$key] ?? 0) + $amt;
+                    continue;
+                }
+
+                if ($mode === 'customer') {
+                    $sale = \App\Models\Sale::where('customer_id', $partyId)
+                        ->where('invoice_no', $label)
+                        ->first();
+                    if (!$sale && preg_match('/^INV-0*(\d+)$/i', $label, $im)) {
+                        $sale = \App\Models\Sale::where('customer_id', $partyId)->find((int) $im[1]);
+                    }
+                    if ($sale) {
+                        $key = (string) $sale->id;
+                        $map[$key] = ($map[$key] ?? 0) + $amt;
+                    }
+                } else {
+                    $purchase = \App\Models\Purchase::where('vendor_id', $partyId)
+                        ->where(function ($q) use ($label) {
+                            $q->where('invoice_no', $label)
+                              ->orWhere('vendor_bill_no', $label);
+                        })
+                        ->first();
+                    if (!$purchase && preg_match('/^(?:BILL|PINV)-0*(\d+)$/i', $label, $bm)) {
+                        $purchase = \App\Models\Purchase::where('vendor_id', $partyId)->find((int) $bm[1]);
+                    }
+                    if ($purchase) {
+                        $key = (string) $purchase->id;
+                        $map[$key] = ($map[$key] ?? 0) + $amt;
+                    }
+                }
+            }
+        }
+
+        return $map;
+    }
+
+    private function extractCustomRemarksFromVoucher(?string $fullRemarks, string $kind): string
+    {
+        if (empty($fullRemarks)) {
+            return '';
+        }
+
+        $parts = array_map('trim', explode('|', $fullRemarks));
+        $custom = [];
+        $autoPrefixes = [
+            'Received: PKR',
+            'Paid: PKR',
+            'Tax WHT: PKR',
+            'Discount: PKR',
+            'Total Settle: PKR',
+            'Cheque (',
+            'Ref:',
+            'Invoices Settled:',
+            'Bills Settled:',
+            'Payment Received from Customer',
+            'Payment Made to Vendor',
+        ];
+
+        foreach ($parts as $part) {
+            if ($part === '') {
+                continue;
+            }
+            $isAuto = false;
+            foreach ($autoPrefixes as $prefix) {
+                if (stripos($part, $prefix) === 0) {
+                    $isAuto = true;
+                    break;
+                }
+            }
+            if (!$isAuto) {
+                $custom[] = $part;
+            }
+        }
+
+        $joined = implode(' | ', $custom);
+        return trim((string) preg_replace('/\s*\(Ref:\s*(?:RVID|PVID|RM|PM)-[^)]+\)\s*$/i', '', $joined));
+    }
+
+    private function extractVoucherEditState(\App\Models\VoucherMaster $vm, ?object $legacyRecord, string $kind): array
+    {
+        $vm->loadMissing('details.account.head');
+        $remarks = (string) ($vm->remarks ?? '');
+
+        $chequeType = ($kind === 'payment') ? 'payment_voucher' : 'receipt_voucher';
+        $cheque = \App\Models\Cheque::where('voucher_master_id', $vm->id)->first();
+        if (!$cheque && $legacyRecord) {
+            $cheque = \App\Models\Cheque::where('voucher_type', $chequeType)
+                ->where('voucher_id', $legacyRecord->id)
+                ->first();
+        }
+
+        $taxAmount = (float) ($vm->tax_amount ?? 0);
+        $discountAmount = (float) ($vm->discount_amount ?? 0);
+        $cashAccountId = null;
+        $cashDetailAmount = 0.0;
+        $isChqDetail = false;
+
+        foreach ($vm->details as $d) {
+            $code = strtoupper((string) ($d->account->account_code ?? ''));
+            $amt = ($kind === 'payment') ? (float) $d->credit : (float) $d->debit;
+            if ($amt <= 0) {
+                continue;
+            }
+            if ($code === 'TAX-REC' || $code === 'WHT-PAY') {
+                if ($taxAmount <= 0) {
+                    $taxAmount = $amt;
+                }
+                continue;
+            }
+            if ($code === 'DISC-EXP' || $code === 'DISC-INC') {
+                if ($discountAmount <= 0) {
+                    $discountAmount = $amt;
+                }
+                continue;
+            }
+            if (in_array($code, ['AR', 'AP', 'SALES', 'PURCHASE', 'GEN-EXP'], true)) {
+                continue;
+            }
+            if ($code === 'CHQ-001' || $code === 'CHQ-002') {
+                $isChqDetail = true;
+            }
+            if ($cashAccountId === null) {
+                $cashAccountId = (int) $d->account_id;
+            }
+            $cashDetailAmount += $amt;
+        }
+
+        $totalSettlement = (float) $vm->total_amount;
+        $cashAmount = (float) ($vm->net_amount ?? 0);
+        if ($cashAmount <= 0 && ($totalSettlement > 0 || $cashDetailAmount > 0)) {
+            $cashAmount = $cashDetailAmount > 0 ? $cashDetailAmount : max(0, $totalSettlement - $taxAmount - $discountAmount);
+        }
+
+        // Resolve payment mode & account ID
+        $hasChequeMarker = $cheque !== null || str_contains($remarks, 'Cheque (') || ($isChqDetail && $cheque === null && $kind === 'receipt');
+        $chequeNo = $cheque->cheque_no ?? '';
+        $chequeDate = ($cheque && $cheque->cheque_date) ? \Carbon\Carbon::parse($cheque->cheque_date)->format('Y-m-d') : ($vm->date ? $vm->date->format('Y-m-d') : date('Y-m-d'));
+        $chequeBank = $cheque->bank_name ?? '';
+        $alertDays = $cheque ? (int) ($cheque->alert_days_before ?? 5) : 5;
+
+        if (!$cheque && str_contains($remarks, 'Cheque (')) {
+            if (preg_match('/Chq\s*#:\s*([^,)]+)/i', $remarks, $m)) {
+                $chequeNo = trim($m[1]);
+            }
+            if (preg_match('/Date:\s*(\d{4}-\d{2}-\d{2})/i', $remarks, $m)) {
+                $chequeDate = trim($m[1]);
+            }
+            if (preg_match('/Bank:\s*([^)]+)/i', $remarks, $m)) {
+                $chequeBank = trim($m[1]);
+            }
+        }
+
+        $legacyAccId = null;
+        if ($legacyRecord && isset($legacyRecord->row_account_id)) {
+            $decodedAcc = is_string($legacyRecord->row_account_id) ? json_decode($legacyRecord->row_account_id, true) : $legacyRecord->row_account_id;
+            $legacyAccId = is_array($decodedAcc) ? (int) ($decodedAcc[0] ?? 0) : (int) $decodedAcc;
+        }
+
+        if ($hasChequeMarker && ($cheque !== null || str_contains($remarks, 'Cheque ('))) {
+            $paymentMode = 'Cheque';
+            if ($kind === 'payment') {
+                $selectedAccountId = ($cheque && $cheque->bank_account_id) ? (int) $cheque->bank_account_id : ($legacyAccId ?: $cashAccountId);
+            } else {
+                $selectedAccountId = $cashAccountId ?: $legacyAccId;
+            }
+        } else {
+            $selectedAccountId = $cashAccountId ?: $legacyAccId;
+            $accObj = $selectedAccountId ? DB::table('accounts')->where('id', $selectedAccountId)->first() : null;
+            $headName = ($accObj && $accObj->head_id) ? (string) DB::table('account_heads')->where('id', $accObj->head_id)->value('name') : '';
+            $titleStr = strtolower((string) ($accObj->title ?? '') . ' ' . $headName);
+            $paymentMode = str_contains($titleStr, 'bank') ? 'Bank' : 'Cash';
+        }
+
+        // Extract reference_no
+        $referenceNo = '';
+        if ($legacyRecord && isset($legacyRecord->reference_no)) {
+            $decodedRef = is_string($legacyRecord->reference_no) ? json_decode($legacyRecord->reference_no, true) : $legacyRecord->reference_no;
+            $candidateRef = is_array($decodedRef) ? trim((string) ($decodedRef[0] ?? '')) : trim((string) $decodedRef);
+            if ($candidateRef !== '' && ($paymentMode !== 'Cheque' || $candidateRef !== $chequeNo)) {
+                $referenceNo = $candidateRef;
+            }
+        }
+        if ($referenceNo === '' && preg_match('/(?:^|\|)\s*Ref:\s*([^|]+)/i', $remarks, $rm)) {
+            $referenceNo = trim($rm[1]);
+        }
+
+        $allocations = $this->parseSettledAllocationsFromRemarks(
+            $remarks,
+            $kind === 'payment' ? 'vendor' : 'customer',
+            (int) $vm->party_id
+        );
+
+        return [
+            'account_id' => $selectedAccountId,
+            'payment_mode' => $paymentMode,
+            'payment_date' => $vm->date ? $vm->date->format('Y-m-d') : date('Y-m-d'),
+            'reference_no' => $referenceNo,
+            'remarks' => $this->extractCustomRemarksFromVoucher($remarks, $kind),
+            'cash_amount' => round($cashAmount, 2),
+            'tax_amount' => round($taxAmount, 2),
+            'discount_amount' => round($discountAmount, 2),
+            'total_settlement' => round($totalSettlement, 2),
+            'cheque_no' => $chequeNo,
+            'cheque_date' => $chequeDate,
+            'cheque_bank' => $chequeBank,
+            'alert_days_before' => $alertDays,
+            'cheque_status' => $cheque->status ?? null,
+            'attachment' => $vm->attachment ?? ($legacyRecord->attachment ?? null),
+            'allocations' => $allocations,
+        ];
+    }
+
+    private function resolveReceiveDepositAccount(Request $request, string $paymentMode, float $cashReceived)
+    {
+        if ($paymentMode === 'Cheque') {
+            $depositAccount = !empty($request->deposit_account_id)
+                ? DB::table('accounts')->where('id', $request->deposit_account_id)->first()
+                : null;
+
+            if (!$depositAccount) {
+                $chequeAcc = DB::table('accounts')
+                    ->where('account_code', 'CHQ-001')
+                    ->orWhereRaw('LOWER(title) LIKE ?', ['%cheques in hand%'])
+                    ->first();
+
+                if (!$chequeAcc) {
+                    $head = \App\Models\AccountHead::whereRaw('LOWER(name) LIKE ?', ['%bank%'])
+                        ->orWhereRaw('LOWER(name) LIKE ?', ['%cash%'])
+                        ->orWhereRaw('LOWER(name) LIKE ?', ['%asset%'])
+                        ->first();
+
+                    if (!$head) {
+                        $head = \App\Models\AccountHead::create([
+                            'name' => 'Bank & Cheque Clearing',
+                            'opening_balance' => 0
+                        ]);
+                    }
+
+                    $chequeAccId = DB::table('accounts')->insertGetId([
+                        'title' => 'Cheques in Hand',
+                        'account_code' => 'CHQ-001',
+                        'head_id' => $head->id,
+                        'type' => 'Debit',
+                        'status' => 1,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                    $depositAccount = DB::table('accounts')->where('id', $chequeAccId)->first();
+                } else {
+                    $depositAccount = $chequeAcc;
+                }
+            }
+            return $depositAccount;
+        }
+
+        $depositAccount = !empty($request->deposit_account_id)
+            ? DB::table('accounts')->where('id', $request->deposit_account_id)->first()
+            : null;
+
+        if (!$depositAccount && $cashReceived > 0) {
+            return response()->json(['success' => false, 'message' => 'Please select the Deposit Account (Cash/Bank).'], 422);
+        }
+        if (!$depositAccount) {
+            $depositAccount = DB::table('accounts')->where('status', 1)->first();
+        }
+        return $depositAccount;
+    }
+
+    private function resolveMakePaidFromAccount(Request $request, string $paymentMode, float $cashPaid)
+    {
+        if ($paymentMode === 'Cheque') {
+            if (empty($request->paid_from_account_id)) {
+                return response()->json(['success' => false, 'message' => 'Please select the Issuing Bank Account (Checkbook Account).'], 422);
+            }
+            $paidFromAccount = DB::table('accounts')->where('id', $request->paid_from_account_id)->first();
+            if (!$paidFromAccount) {
+                return response()->json(['success' => false, 'message' => 'Selected Issuing Bank Account not found.'], 422);
+            }
+            return $paidFromAccount;
+        }
+
+        $paidFromAccount = !empty($request->paid_from_account_id)
+            ? DB::table('accounts')->where('id', $request->paid_from_account_id)->first()
+            : null;
+
+        if (!$paidFromAccount && $cashPaid > 0) {
+            return response()->json(['success' => false, 'message' => 'Please select the Paid From Account (Cash/Bank).'], 422);
+        }
+        if (!$paidFromAccount) {
+            $paidFromAccount = DB::table('accounts')->where('status', 1)->first();
+        }
+        return $paidFromAccount;
+    }
+
+    private function applyReceiveInvoiceAllocations($allocations, int $customerId): array
+    {
+        $settledInvoices = [];
+        $totalAllocated = 0.0;
+
+        if (is_array($allocations)) {
+            foreach ($allocations as $saleId => $allocatedAmt) {
+                $allocatedAmt = (float) $allocatedAmt;
+                if ($allocatedAmt <= 0) {
+                    continue;
+                }
+                if (str_starts_with((string) $saleId, 'ob_')) {
+                    $settledInvoices[] = "Opening/Prior Due (PKR " . number_format($allocatedAmt, 2) . ")";
+                    $totalAllocated += $allocatedAmt;
+                    continue;
+                }
+                $sale = \App\Models\Sale::find($saleId);
+                if ($sale && (int) $sale->customer_id === $customerId) {
+                    $sale->cash = (float) ($sale->cash ?? 0) + $allocatedAmt;
+                    $sale->save();
+                    $invNum = $sale->invoice_no ?: ('INV-' . str_pad($sale->id, 4, '0', STR_PAD_LEFT));
+                    $settledInvoices[] = "{$invNum} (PKR " . number_format($allocatedAmt, 2) . ")";
+                    $totalAllocated += $allocatedAmt;
+                }
+            }
+        }
+
+        return ['settledInvoices' => $settledInvoices, 'totalAllocated' => $totalAllocated];
+    }
+
+    private function applyMakeBillAllocations($allocations, int $vendorId): array
+    {
+        $settledBills = [];
+        $totalAllocated = 0.0;
+
+        if (is_array($allocations)) {
+            foreach ($allocations as $purchaseId => $allocatedAmt) {
+                $allocatedAmt = (float) $allocatedAmt;
+                if ($allocatedAmt <= 0) {
+                    continue;
+                }
+                if (str_starts_with((string) $purchaseId, 'ob_')) {
+                    $settledBills[] = "Opening/Prior Due (PKR " . number_format($allocatedAmt, 2) . ")";
+                    $totalAllocated += $allocatedAmt;
+                    continue;
+                }
+                $purchase = \App\Models\Purchase::find($purchaseId);
+                if ($purchase && (int) $purchase->vendor_id === $vendorId) {
+                    $newPaid = (float) ($purchase->paid_amount ?? 0) + $allocatedAmt;
+                    $purchase->paid_amount = $newPaid;
+                    $purchase->due_amount = max(0, (float) $purchase->net_amount - $newPaid);
+                    $purchase->save();
+
+                    $billNum = $purchase->invoice_no ?: ($purchase->vendor_bill_no ?: ('BILL-' . str_pad($purchase->id, 4, '0', STR_PAD_LEFT)));
+                    $settledBills[] = "{$billNum} (PKR " . number_format($allocatedAmt, 2) . ")";
+                    $totalAllocated += $allocatedAmt;
+                }
+            }
+        }
+
+        return ['settledBills' => $settledBills, 'totalAllocated' => $totalAllocated];
+    }
+
+    private function buildReceiveNarration(
+        string $remarks,
+        float $cashReceived,
+        float $taxAmount,
+        float $discountAmount,
+        float $totalSettlement,
+        string $paymentMode,
+        string $chequeNo,
+        string $chequeDate,
+        string $chequeBank,
+        string $referenceNo,
+        array $settledInvoices
+    ): string {
+        $chequeInfo = [];
+        if ($paymentMode === 'Cheque') {
+            if ($chequeNo) $chequeInfo[] = "Chq #: {$chequeNo}";
+            if ($chequeDate) $chequeInfo[] = "Date: {$chequeDate}";
+            if ($chequeBank) $chequeInfo[] = "Bank: {$chequeBank}";
+        }
+
+        $breakdownParts = ["Received: PKR " . number_format($cashReceived, 2)];
+        if ($taxAmount > 0) {
+            $breakdownParts[] = "Tax WHT: PKR " . number_format($taxAmount, 2);
+        }
+        if ($discountAmount > 0) {
+            $breakdownParts[] = "Discount: PKR " . number_format($discountAmount, 2);
+        }
+        if ($taxAmount > 0 || $discountAmount > 0) {
+            $breakdownParts[] = "Total Settle: PKR " . number_format($totalSettlement, 2);
+        }
+
+        $narrationParts = [];
+        if ($remarks !== '') {
+            $narrationParts[] = $remarks;
+        }
+        $narrationParts[] = implode(' | ', $breakdownParts);
+
+        if (!empty($chequeInfo)) {
+            $narrationParts[] = "Cheque (" . implode(', ', $chequeInfo) . ")";
+        } elseif ($referenceNo !== '') {
+            $narrationParts[] = "Ref: {$referenceNo}";
+        }
+
+        $narrationParts[] = !empty($settledInvoices)
+            ? ("Invoices Settled: " . implode(', ', $settledInvoices))
+            : "Payment Received from Customer";
+
+        return implode(' | ', $narrationParts);
+    }
+
+    private function buildMakeNarration(
+        string $remarks,
+        float $cashPaid,
+        float $taxAmount,
+        float $discountAmount,
+        float $totalSettlement,
+        string $paymentMode,
+        string $chequeNo,
+        string $chequeDate,
+        string $chequeBank,
+        string $referenceNo,
+        array $settledBills
+    ): string {
+        $chequeInfo = [];
+        if ($paymentMode === 'Cheque') {
+            if ($chequeNo) $chequeInfo[] = "Chq #: {$chequeNo}";
+            if ($chequeDate) $chequeInfo[] = "Date: {$chequeDate}";
+            if ($chequeBank) $chequeInfo[] = "Bank: {$chequeBank}";
+        }
+
+        $breakdownParts = ["Paid: PKR " . number_format($cashPaid, 2)];
+        if ($taxAmount > 0) {
+            $breakdownParts[] = "Tax WHT: PKR " . number_format($taxAmount, 2);
+        }
+        if ($discountAmount > 0) {
+            $breakdownParts[] = "Discount: PKR " . number_format($discountAmount, 2);
+        }
+        if ($taxAmount > 0 || $discountAmount > 0) {
+            $breakdownParts[] = "Total Settle: PKR " . number_format($totalSettlement, 2);
+        }
+
+        $narrationParts = [];
+        if ($remarks !== '') {
+            $narrationParts[] = $remarks;
+        }
+        $narrationParts[] = implode(' | ', $breakdownParts);
+
+        if (!empty($chequeInfo)) {
+            $narrationParts[] = "Cheque (" . implode(', ', $chequeInfo) . ")";
+        } elseif ($referenceNo !== '') {
+            $narrationParts[] = "Ref: {$referenceNo}";
+        }
+
+        $narrationParts[] = !empty($settledBills)
+            ? ("Bills Settled: " . implode(', ', $settledBills))
+            : "Payment Made to Vendor";
+
+        return implode(' | ', $narrationParts);
+    }
+
+    private function buildReceiveVoucherLines(
+        ?object $depositAccount,
+        string $paymentMode,
+        float $cashReceived,
+        float $taxAmount,
+        float $discountAmount,
+        float $totalSettlement,
+        \App\Services\BalanceService $balanceService
+    ): array {
+        $creditAccountId = $balanceService->getAccountsReceivableId();
+        if (!$creditAccountId) {
+            return [];
+        }
+
+        $v2Lines = [];
+        if ($cashReceived > 0 && $depositAccount) {
+            $v2Lines[] = [
+                'account_id' => $depositAccount->id,
+                'debit' => $cashReceived,
+                'credit' => 0,
+                'narration' => "Deposit via {$paymentMode}",
+            ];
+        }
+        if ($taxAmount > 0) {
+            $v2Lines[] = [
+                'account_id' => $balanceService->getTaxDeductedReceivableAccountId(),
+                'debit' => $taxAmount,
+                'credit' => 0,
+                'narration' => "Tax Deducted (WHT)",
+            ];
+        }
+        if ($discountAmount > 0) {
+            $v2Lines[] = [
+                'account_id' => $balanceService->getDiscountAllowedAccountId(),
+                'debit' => $discountAmount,
+                'credit' => 0,
+                'narration' => "Discount Allowed",
+            ];
+        }
+        if ($totalSettlement > 0) {
+            $v2Lines[] = [
+                'account_id' => $creditAccountId,
+                'debit' => 0,
+                'credit' => $totalSettlement,
+                'narration' => "Credit Settlement",
+            ];
+        }
+
+        return $v2Lines;
+    }
+
+    private function buildMakeVoucherLines(
+        ?object $paidFromAccount,
+        string $paymentMode,
+        string $chequeNo,
+        float $cashPaid,
+        float $taxAmount,
+        float $discountAmount,
+        float $totalSettlement,
+        \App\Services\BalanceService $balanceService
+    ): array {
+        $debitAccountId = $balanceService->getAccountsPayableId();
+        if (!$debitAccountId) {
+            return [];
+        }
+
+        $v2Lines = [];
+        if ($totalSettlement > 0) {
+            $v2Lines[] = [
+                'account_id' => $debitAccountId,
+                'debit' => $totalSettlement,
+                'credit' => 0,
+                'narration' => "Debit Payable",
+            ];
+        }
+
+        $creditGlAccountId = $paidFromAccount ? $paidFromAccount->id : null;
+        if ($paymentMode === 'Cheque') {
+            $chqPayableAccount = DB::table('accounts')->where('account_code', 'CHQ-002')
+                ->orWhereRaw('LOWER(title) LIKE ?', ['%cheques payable%'])
+                ->first();
+            if ($chqPayableAccount) {
+                $creditGlAccountId = $chqPayableAccount->id;
+            }
+        }
+
+        if ($cashPaid > 0 && $creditGlAccountId) {
+            $v2Lines[] = [
+                'account_id' => $creditGlAccountId,
+                'debit' => 0,
+                'credit' => $cashPaid,
+                'narration' => ($paymentMode === 'Cheque') ? "Cheques Payable (Chq #{$chequeNo})" : "Paid via {$paymentMode}",
+            ];
+        }
+        if ($taxAmount > 0) {
+            $v2Lines[] = [
+                'account_id' => $balanceService->getTaxWithheldPayableAccountId(),
+                'debit' => 0,
+                'credit' => $taxAmount,
+                'narration' => "Withholding Tax (WHT)",
+            ];
+        }
+        if ($discountAmount > 0) {
+            $v2Lines[] = [
+                'account_id' => $balanceService->getDiscountReceivedAccountId(),
+                'debit' => 0,
+                'credit' => $discountAmount,
+                'narration' => "Discount Received",
+            ];
+        }
+
+        return $v2Lines;
+    }
+
+    private function handleVoucherAttachmentUpload(Request $request, ?string $existingAttachment): ?string
+    {
+        if ($request->hasFile('attachment')) {
+            $file = $request->file('attachment');
+            $filename = time() . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
+            $file->move(public_path('uploads/attachments'), $filename);
+            return $filename;
+        }
+        return $existingAttachment;
     }
 }
 

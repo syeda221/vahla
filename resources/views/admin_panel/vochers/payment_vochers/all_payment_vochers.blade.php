@@ -84,6 +84,12 @@
                                                         class="btn btn-sm btn-outline-primary" title="Print">
                                                         <i class="bi bi-printer"></i>
                                                     </a>
+                                                    @if (($item->can_edit ?? false) && !empty($item->edit_url) && (auth()->user()->hasRole('Super Admin') || auth()->user()->hasRole('superAdmin') || auth()->user()->hasRole('admin') || (!empty($item->edit_is_linked_doc) ? auth()->user()->can('purchases.edit') : (auth()->user()->can('payment.voucher.edit') || auth()->user()->can('vouchers.edit') || auth()->user()->can('all.vouchers.edit') || auth()->user()->can('vouchers.make_payment')))))
+                                                        <a href="{{ $item->edit_url }}"
+                                                            class="btn btn-sm btn-outline-warning" title="{{ $item->edit_title ?? 'Edit Make Payment' }}">
+                                                            <i class="bi bi-pencil-square"></i>
+                                                        </a>
+                                                    @endif
                                                     @can('payment.voucher.delete')
                                                     <form action="{{ route('payment_vouchers.destroy', $item->id) }}" method="POST" class="d-inline delete-form">
                                                         @csrf

@@ -510,9 +510,13 @@
                 </div>
                 <div>
                     <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
-                        <h1 class="rp-title">Receive Payment</h1>
-                        <span class="rp-badge-voucher">{{ $nextRvid }}</span>
-                        <span class="rp-badge-draft">Draft</span>
+                        <h1 class="rp-title">{{ !empty($isEdit) ? 'Edit Receive Payment' : 'Receive Payment' }}</h1>
+                        <span class="rp-badge-voucher">{{ !empty($isEdit) && $editVoucher ? $editVoucher->voucher_no : $nextRvid }}</span>
+                        @if (!empty($isEdit))
+                            <span class="rp-badge-draft" style="background:#dbeafe;color:#1e40af;border-color:#93c5fd;">Editing Mode</span>
+                        @else
+                            <span class="rp-badge-draft">Draft</span>
+                        @endif
                     </div>
                     <p class="text-muted mb-0 small">
                         Customer invoice settlement with specific multi-select, Equal & FIFO auto distribution.
@@ -523,14 +527,17 @@
                 <a href="{{ route('all_recepit_vochers') }}" class="btn btn-sm btn-outline-secondary px-3 py-2" style="border-radius: 8px;">
                     <i class="fa-solid fa-clock-rotate-left me-1"></i> Receipts History
                 </a>
-                <a href="{{ route('vouchers.create') }}" class="btn btn-sm btn-outline-primary px-3 py-2" style="border-radius: 8px;">
+                <a href="{{ route('voucher.history') }}" class="btn btn-sm btn-outline-primary px-3 py-2" style="border-radius: 8px;">
                     <i class="fa-solid fa-sliders me-1"></i> All Vouchers
                 </a>
             </div>
         </div>
 
-        <form id="receivePaymentForm" method="POST" action="{{ route('vouchers.receive_payment.store') }}" enctype="multipart/form-data">
+        <form id="receivePaymentForm" method="POST" action="{{ !empty($isEdit) && $editVoucher ? route('vouchers.receive_payment.update', $editVoucher->id) : route('vouchers.receive_payment.store') }}" enctype="multipart/form-data">
             @csrf
+            @if (!empty($isEdit))
+                @method('PUT')
+            @endif
             <input type="hidden" name="rvid" value="{{ $nextRvid }}">
 
             <!-- Primary Payment Details Section -->
@@ -573,7 +580,10 @@
                         <select name="deposit_account_id" id="depositAccountId" class="form-select rp-select select2" required style="width: 100%;">
                             <option value="">-- Select Cash/Bank Account --</option>
                             @foreach ($accounts as $acc)
-                                <option value="{{ $acc->id }}" data-balance="{{ $acc->current_balance ?? 0 }}" data-title="{{ $acc->title }}">
+                                <option value="{{ $acc->id }}"
+                                        data-balance="{{ $acc->current_balance ?? 0 }}"
+                                        data-title="{{ $acc->title }}"
+                                        {{ (isset($editData['account_id']) && (int)$editData['account_id'] === (int)$acc->id) ? 'selected' : '' }}>
                                     {{ $acc->title }} ({{ $acc->account_code }}) - Bal: PKR {{ number_format($acc->current_balance ?? 0, 2) }}
                                 </option>
                             @endforeach
@@ -586,35 +596,43 @@
                     <!-- Payment Mode -->
                     <div class="col-md-2" id="paymentModeCol">
                         <label class="rp-label"><i class="fa-solid fa-wallet text-muted me-1"></i> Payment Mode <span class="req">*</span></label>
+                        @php $selMode = $editData['payment_mode'] ?? 'Cash'; @endphp
                         <select name="payment_mode" id="paymentMode" class="form-select rp-select" required>
-                            <option value="Cash" selected>Cash</option>
-                            <option value="Bank">Bank</option>
-                            <option value="Cheque">Cheque</option>
+                            <option value="Cash" {{ $selMode === 'Cash' ? 'selected' : '' }}>Cash</option>
+                            <option value="Bank" {{ $selMode === 'Bank' ? 'selected' : '' }}>Bank</option>
+                            <option value="Cheque" {{ $selMode === 'Cheque' ? 'selected' : '' }}>Cheque</option>
                         </select>
                     </div>
 
                     <!-- Payment Date -->
                     <div class="col-md-2" id="paymentDateCol">
                         <label class="rp-label"><i class="fa-regular fa-calendar text-muted me-1"></i> Payment Date <span class="req">*</span></label>
-                        <input type="date" name="payment_date" id="paymentDate" class="form-control rp-input" value="{{ date('Y-m-d') }}" required>
+                        <input type="date" name="payment_date" id="paymentDate" class="form-control rp-input" value="{{ $editData['payment_date'] ?? date('Y-m-d') }}" required>
                     </div>
 
                     <!-- Reference / Receipt No -->
                     <div class="col-md-4" id="referenceNoCol">
                         <label class="rp-label" id="lblReferenceNo"><i class="fa-solid fa-receipt text-muted me-1"></i> Reference / Receipt #</label>
-                        <input type="text" name="reference_no" id="referenceNo" class="form-control rp-input" placeholder="e.g. Slip # / Memo / Receipt #">
+                        <input type="text" name="reference_no" id="referenceNo" class="form-control rp-input" value="{{ $editData['reference_no'] ?? '' }}" placeholder="e.g. Slip # / Memo / Receipt #">
                     </div>
 
                     <!-- Remarks / Narration -->
                     <div class="col-md-5" id="remarksCol">
                         <label class="rp-label"><i class="fa-regular fa-comment-dots text-muted me-1"></i> Remarks / Narration</label>
-                        <input type="text" name="remarks" id="remarks" class="form-control rp-input" placeholder="e.g. Received payment against invoice dues">
+                        <input type="text" name="remarks" id="remarks" class="form-control rp-input" value="{{ $editData['remarks'] ?? '' }}" placeholder="e.g. Received payment against invoice dues">
                     </div>
 
                     <!-- Attachment / Slip -->
                     <div class="col-md-3" id="attachmentCol">
                         <label class="rp-label"><i class="fa-solid fa-paperclip text-muted me-1"></i> Attachment (Slip / PDF)</label>
                         <input type="file" name="attachment" id="attachment" class="form-control rp-input rp-file-input" accept="image/*,.pdf,.doc,.docx">
+                        @if (!empty($editData['attachment']))
+                            <small class="d-block mt-1">
+                                <a href="{{ asset('uploads/attachments/' . $editData['attachment']) }}" target="_blank" class="text-primary fw-semibold">
+                                    <i class="fa-solid fa-paperclip me-1"></i> View Existing Attachment
+                                </a>
+                            </small>
+                        @endif
                     </div>
                 </div>
 
@@ -625,19 +643,21 @@
                             <i class="fa-solid fa-money-check-dollar text-success"></i>
                             <strong class="text-success small text-uppercase">Cheque Details</strong>
                         </div>
-                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill small">Cheque Mode Active</span>
+                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill small">
+                            {{ !empty($editData['cheque_status']) ? ('Status: ' . ucfirst($editData['cheque_status'])) : 'Cheque Mode Active' }}
+                        </span>
                     </div>
                     <div class="col-md-4">
                         <label class="rp-label">Cheque # <span class="req">*</span></label>
-                        <input type="text" name="cheque_no" id="chequeNo" class="form-control rp-input" placeholder="e.g. CHQ-990812">
+                        <input type="text" name="cheque_no" id="chequeNo" class="form-control rp-input" value="{{ $editData['cheque_no'] ?? '' }}" placeholder="e.g. CHQ-990812">
                     </div>
                     <div class="col-md-4">
                         <label class="rp-label">Cheque Date <span class="req">*</span></label>
-                        <input type="date" name="cheque_date" id="chequeDate" class="form-control rp-input" value="{{ date('Y-m-d') }}">
+                        <input type="date" name="cheque_date" id="chequeDate" class="form-control rp-input" value="{{ $editData['cheque_date'] ?? date('Y-m-d') }}">
                     </div>
                     <div class="col-md-4">
                         <label class="rp-label">Customer's Bank Name</label>
-                        <input type="text" name="cheque_bank" id="chequeBank" class="form-control rp-input" placeholder="e.g. Meezan Bank / HBL / UBL">
+                        <input type="text" name="cheque_bank" id="chequeBank" class="form-control rp-input" value="{{ $editData['cheque_bank'] ?? '' }}" placeholder="e.g. Meezan Bank / HBL / UBL">
                     </div>
                     <div class="col-12 mt-1">
                         <div class="alert alert-success py-2 px-3 mb-0 small rounded-2 d-flex align-items-center gap-2">
@@ -661,6 +681,7 @@
                                 <span class="input-group-text rp-addon-primary">PKR</span>
                                 <input type="number" step="0.01" min="0" name="total_amount" id="totalAmount" 
                                        class="form-control rp-input rp-input-amount text-end" 
+                                       value="{{ isset($editData) ? number_format((float)$editData['cash_amount'], 2, '.', '') : '' }}"
                                        placeholder="0.00" required autocomplete="off">
                             </div>
                             <small class="rp-sub-hint d-block mt-1">Actual money received in cash/bank</small>
@@ -675,7 +696,7 @@
                                 <span class="input-group-text rp-addon-warning">PKR</span>
                                 <input type="number" step="0.01" min="0" name="tax_amount" id="taxAmount" 
                                        class="form-control rp-input rp-input-amount text-end" 
-                                       placeholder="0.00" autocomplete="off" value="0.00">
+                                       placeholder="0.00" autocomplete="off" value="{{ isset($editData) ? number_format((float)$editData['tax_amount'], 2, '.', '') : '0.00' }}">
                             </div>
                             <small class="rp-sub-hint d-block mt-1">Customer advance tax deduction</small>
                         </div>
@@ -689,7 +710,7 @@
                                 <span class="input-group-text rp-addon-danger">PKR</span>
                                 <input type="number" step="0.01" min="0" name="discount_amount" id="discountAmount" 
                                        class="form-control rp-input rp-input-amount text-end" 
-                                       placeholder="0.00" autocomplete="off" value="0.00">
+                                       placeholder="0.00" autocomplete="off" value="{{ isset($editData) ? number_format((float)$editData['discount_amount'], 2, '.', '') : '0.00' }}">
                             </div>
                             <small class="rp-sub-hint d-block mt-1">Discount allowed on settlement</small>
                         </div>
@@ -836,10 +857,10 @@
                 </div>
                 <div class="d-flex gap-2">
                     <button type="submit" name="action" value="save" class="btn btn-outline-success px-4 py-2 fw-bold" id="btnSubmitSave" style="border-radius: 8px;">
-                        <i class="fa-solid fa-floppy-disk me-1"></i> Save Payment
+                        <i class="fa-solid fa-floppy-disk me-1"></i> {{ !empty($isEdit) ? 'Update Payment' : 'Save Payment' }}
                     </button>
                     <button type="submit" name="action" value="save_and_print" class="btn btn-success px-4 py-2 text-white fw-bold shadow-sm" id="btnSubmitPrint" style="border-radius: 8px;">
-                        <i class="fa-solid fa-print me-1"></i> Save & Print Receipt
+                        <i class="fa-solid fa-print me-1"></i> {{ !empty($isEdit) ? 'Update & Print Receipt' : 'Save & Print Receipt' }}
                     </button>
                 </div>
             </div>
@@ -855,6 +876,10 @@ $(document).ready(function() {
     if ($.fn.select2) {
         $('.select2').select2({ width: '100%' });
     }
+
+    const isEditMode = @json(!empty($isEdit));
+    const editVoucherId = @json($editVoucher->id ?? null);
+    let pendingEditAllocations = @json(!empty($isEdit) ? ($editAllocations ?? (object)[]) : null);
 
     let currentInvoices = [];
     let distributionMode = 'equal'; // 'equal' or 'fifo'
@@ -920,36 +945,65 @@ $(document).ready(function() {
         }
     }
 
+    function updateDepositAccountBalanceDisplay() {
+        let opt = $('#depositAccountId').find(':selected');
+        let bal = opt.data('balance');
+        if (bal !== undefined && $('#depositAccountId').val()) {
+            $('#depositAccountBalanceSpan').text('PKR ' + parseFloat(bal).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}));
+            $('#depositAccountBalanceDisplay').show();
+        } else {
+            $('#depositAccountBalanceDisplay').hide();
+        }
+    }
+
     $(document).on('change', '#paymentMode', function() {
         handlePaymentModeChange();
+        updateDepositAccountBalanceDisplay();
+    });
 
     $(document).on('change', '#depositAccountId', function() {
-        let opt = $(this).find(':selected');
-        let bal = opt.data('balance');
-        if (bal !== undefined && $(this).val()) {
-            $('#depositAccountBalanceSpan').text('PKR ' + parseFloat(bal).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}));
-            $('#depositAccountBalanceDisplay').show();
-        } else {
-            $('#depositAccountBalanceDisplay').hide();
-        }
-    });
-    $('#depositAccountId').trigger('change');
+        updateDepositAccountBalanceDisplay();
     });
 
-    // Run on load in case Cheque is restored or default
+    // Run on load in case Cheque / Bank / Edit value is preselected
     handlePaymentModeChange();
+    updateDepositAccountBalanceDisplay();
 
-    $(document).on('change', '#depositAccountId', function() {
-        let opt = $(this).find(':selected');
-        let bal = opt.data('balance');
-        if (bal !== undefined && $(this).val()) {
-            $('#depositAccountBalanceSpan').text('PKR ' + parseFloat(bal).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}));
-            $('#depositAccountBalanceDisplay').show();
-        } else {
-            $('#depositAccountBalanceDisplay').hide();
+    function applyPendingEditAllocations(allocMap) {
+        let keys = allocMap ? Object.keys(allocMap) : [];
+        if (keys.length === 0) {
+            recalcSummary();
+            return;
         }
-    });
-    $('#depositAccountId').trigger('change');
+
+        $('.invoice-row').each(function() {
+            let row = $(this);
+            let rowId = String(row.data('id'));
+            let due = parseFloat(row.data('due')) || 0;
+            let allocInput = row.find('.alloc-input');
+            let chk = row.find('.row-chk');
+
+            if (Object.prototype.hasOwnProperty.call(allocMap, rowId) && parseFloat(allocMap[rowId]) > 0) {
+                let amt = Math.min(due, parseFloat(allocMap[rowId]));
+                chk.prop('checked', true);
+                row.removeClass('row-disabled').addClass('row-allocated');
+                allocInput.prop('disabled', false).val(amt.toFixed(2));
+                let rem = Math.max(0, due - amt);
+                row.find('.inv-rem-cell').text(rem.toLocaleString('en-US', { minimumFractionDigits: 2 }));
+            } else {
+                chk.prop('checked', false);
+                row.addClass('row-disabled').removeClass('row-allocated');
+                allocInput.val('0.00').prop('disabled', true);
+                row.find('.inv-rem-cell').text(due.toLocaleString('en-US', { minimumFractionDigits: 2 }));
+            }
+        });
+
+        let allCount = $('.row-chk').length;
+        let checkedCount = $('.row-chk:checked').length;
+        $('#checkAllInvoices').prop('checked', allCount > 0 && allCount === checkedCount);
+        updateSelectedBadge();
+        recalcSummary();
+    }
 
     function handleCustomerChange() {
         let customerId = $('#customerId').val();
@@ -993,24 +1047,36 @@ $(document).ready(function() {
         `);
 
         let url = "{{ url('/vouchers/customer-unpaid-invoices') }}/" + customerId;
+        let reqData = (isEditMode && editVoucherId) ? { exclude_voucher_id: editVoucherId } : {};
         $.ajax({
             url: url,
             method: 'GET',
+            data: reqData,
             dataType: 'json',
             success: function(res) {
+                if (res.customer_balance !== undefined) {
+                    let liveBal = parseFloat(res.customer_balance) || 0;
+                    $('#lblCustomerBal').text('PKR ' + liveBal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+                }
                 if (res.success && res.invoices && res.invoices.length > 0) {
                     currentInvoices = res.invoices;
                     renderInvoicesTable(currentInvoices);
                     $('#invoicesTableFoot').removeClass('d-none');
                     updateSelectedBadge();
-                    
-                    let enteredAmount = parseFloat($('#totalAmount').val()) || 0;
-                    if (enteredAmount > 0) {
-                        applyCurrentDistribution();
+
+                    if (pendingEditAllocations !== null) {
+                        applyPendingEditAllocations(pendingEditAllocations);
+                        pendingEditAllocations = null;
                     } else {
-                        recalcSummary();
+                        let enteredAmount = parseFloat($('#totalAmount').val()) || 0;
+                        if (enteredAmount > 0) {
+                            applyCurrentDistribution();
+                        } else {
+                            recalcSummary();
+                        }
                     }
                 } else {
+                    pendingEditAllocations = null;
                     currentInvoices = [];
                     $('#badgeSelectedCount').text('0 / 0 Selected');
                     renderEmptyInvoices('No outstanding unpaid invoices found for this customer.');
@@ -1453,23 +1519,25 @@ $(document).ready(function() {
         if (discAmt > 0) confirmDesc += ` | Discount: PKR ${discAmt.toLocaleString('en-US', {minimumFractionDigits: 2})}`;
         confirmDesc += ` (Total Settlement: PKR ${totalSettlement.toLocaleString('en-US', {minimumFractionDigits: 2})}) from ${customerName}?`;
 
+        let submitUrl = $('#receivePaymentForm').attr('action');
+
         window.showConfirmPopup({
-            title: 'Receive & Settle Invoices?',
+            title: isEditMode ? 'Update Receipt Voucher?' : 'Receive & Settle Invoices?',
             text: confirmDesc,
-            confirmBtnText: '<i class="fa-solid fa-check-circle me-1"></i> Yes, Post Receipt'
+            confirmBtnText: isEditMode ? '<i class="fa-solid fa-check-circle me-1"></i> Yes, Update Receipt' : '<i class="fa-solid fa-check-circle me-1"></i> Yes, Post Receipt'
         }, function() {
             let $submitBtns = $('#btnSubmitSave, #btnSubmitPrint');
             $submitBtns.prop('disabled', true);
 
             Swal.fire({
-                title: 'Posting Receipt...',
+                title: isEditMode ? 'Updating Receipt...' : 'Posting Receipt...',
                 text: 'Settling customer invoices and updating ledger.',
                 allowOutsideClick: false,
                 didOpen: () => { Swal.showLoading(); }
             });
 
             $.ajax({
-                url: "{{ route('vouchers.receive_payment.store') }}",
+                url: submitUrl,
                 type: "POST",
                 data: formData,
                 processData: false,

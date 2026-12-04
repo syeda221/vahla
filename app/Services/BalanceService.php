@@ -132,6 +132,7 @@ class BalanceService
         $entries = JournalEntry::where('party_type', Customer::class)
             ->where('party_id', $customerId)
             ->whereBetween('entry_date', [$startDate, $endDate])
+            ->orderBy('entry_date', 'asc')
             ->orderBy('id', 'asc')
             ->get();
 

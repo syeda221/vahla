@@ -504,6 +504,14 @@ $(function() {
                             target: '_blank' 
                         });
                     }
+                    if (r.edit_url) {
+                        btns.push({
+                            icon: 'bi-pencil-square',
+                            cls: 'btn-outline-warning',
+                            url: r.edit_url,
+                            title: 'Edit Voucher'
+                        });
+                    }
                     if (r.delete_url) {
                         btns.push({ 
                             icon: 'bi-trash', 
