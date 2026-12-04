@@ -236,22 +236,22 @@
 
         /* Compact Return & Remaining Summary Box */
         .return-summary-box {
-            border: 1.5px solid #dc2626;
+            border: 1.5px solid var(--pad-border);
             border-radius: 6px;
-            background: #fffafb;
+            background: #ffffff;
             margin-top: 12px;
             margin-bottom: 14px;
             overflow: hidden;
             page-break-inside: avoid;
         }
         .return-summary-header {
-            background: #fef2f2;
-            border-bottom: 1px solid #fecaca;
+            background: var(--pad-light-blue);
+            border-bottom: 1px solid var(--pad-border);
             padding: 6px 12px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            color: #991b1b;
+            color: var(--pad-blue);
             font-weight: bold;
             font-size: 11.5px;
             text-transform: uppercase;
@@ -267,17 +267,17 @@
             margin-bottom: 10px;
         }
         .return-mini-table th {
-            background: #f8fafc;
-            color: #334155;
-            border: 1px solid #e2e8f0;
+            background: #f1f5f9;
+            color: var(--pad-text);
+            border: 1px solid #cbd5e1;
             padding: 4px 6px;
             font-size: 10.5px;
             text-transform: uppercase;
         }
         .return-mini-table td {
-            border: 1px solid #e2e8f0;
+            border: 1px solid #cbd5e1;
             padding: 4px 6px;
-            color: #1e293b;
+            color: #0f172a;
         }
         .return-totals-wrap {
             display: flex;
@@ -291,18 +291,33 @@
         }
         .return-totals-table td {
             padding: 3px 6px;
-            border-bottom: 1px dashed #e2e8f0;
+            border-bottom: 1px dashed #cbd5e1;
         }
         .return-totals-table tr:last-child td {
             border-bottom: none;
         }
+        .return-top-note {
+            margin-bottom: 10px;
+            padding: 6px 10px;
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            border-left: 3px solid var(--pad-border);
+            border-radius: 4px;
+            font-size: 11px;
+            color: var(--pad-text);
+            font-weight: 600;
+        }
         @media print {
             .return-summary-box {
                 background: #fff !important;
-                border: 1.5px solid #dc2626 !important;
+                border: 1.5px solid var(--pad-border) !important;
             }
             .return-summary-header {
-                background: #fef2f2 !important;
+                background: var(--pad-light-blue) !important;
+                color: var(--pad-blue) !important;
+            }
+            .return-top-note {
+                background: #f8fafc !important;
             }
         }
     </style>
@@ -367,7 +382,7 @@
                 @endif
                 <div class="invoice-badge">{{ !empty($isFullReturn) && $isFullReturn ? 'RETURN INVOICE / BILL' : 'INVOICE / BILL' }}</div>
                 @if($hasReturn)
-                    <div style="font-size: 11px; font-weight: bold; color: #dc2626; margin-top: 4px;">
+                    <div style="font-size: 11px; font-weight: bold; color: #1e40af; margin-top: 4px;">
                         <i class="fa-solid fa-rotate-left"></i> {{ !empty($isFullReturn) && $isFullReturn ? 'Full Return' : 'Partial Return' }}@if(!empty($returnDates)) (Date: {{ $returnDates }})@endif
                     </div>
                 @endif
@@ -459,8 +474,8 @@
                 </div>
                 @if($hasReturn && !empty($returnDates))
                 <div class="meta-row mt-2">
-                    <div class="meta-label" style="width:60px; color: #dc2626;">Ret. Date:</div>
-                    <div class="meta-value" style="color: #dc2626; font-weight: bold;">{{ $returnDates }}</div>
+                    <div class="meta-label" style="width:60px; color: #1e40af;">Ret. Date:</div>
+                    <div class="meta-value" style="color: #1e40af; font-weight: bold;">{{ $returnDates }}</div>
                 </div>
                 @endif
                 @if($linkedSaleOrder)
@@ -477,6 +492,27 @@
                 @endif
             </div>
         </div>
+
+        @php
+            $dispRet = isset($returnedAmount) ? (float)$returnedAmount : max(0, (float)$sale->total_net - (float)($netSaleTotal ?? $sale->total_net));
+            $finalTotal = ($hasReturn && isset($netSaleTotal)) ? (float)$netSaleTotal : (float)$sale->total_net;
+            $advAdjusted = (float)($sale->advance_adjusted ?? 0);
+            $invGrossPaid = isset($grossPaid) ? (float)$grossPaid : $sale->gross_paid;
+            $invRefunded = isset($refundedAmount) ? (float)$refundedAmount : $sale->refunded_amount;
+            $invNetPaid = isset($netPaid) ? (float)$netPaid : $sale->net_paid;
+            $dueAmount = isset($dueAmount) ? (float)$dueAmount : $sale->due_amount;
+            $invCredit = isset($returnCredit) ? (float)$returnCredit : $sale->return_credit;
+            $showReturnBox = $hasReturn && ($dispRet > 0.001 || (!empty($returnRecords) && count($returnRecords) > 0));
+        @endphp
+
+        @if($showReturnBox)
+        <div class="return-top-note">
+            <i class="fa-solid fa-circle-info me-1" style="color: #3b82f6;"></i>
+            Note: Return processed{{ !empty($returnDates) ? ' on ' . $returnDates : '' }}.
+            Returned: <span style="color: #dc2626; font-weight: bold;">Rs. {{ number_format($dispRet, 2) }}</span>
+            | Remaining Bill: <strong style="color: #1e40af;">Rs. {{ number_format($finalTotal, 2) }}</strong>.
+        </div>
+        @endif
 
         <!-- Table -->
         <table class="pad-table">
@@ -654,17 +690,6 @@
                     </td>
                 </tr>
                 @endif
-                @php
-                    $dispRet = isset($returnedAmount) ? (float)$returnedAmount : max(0, (float)$sale->total_net - (float)($netSaleTotal ?? $sale->total_net));
-                    $finalTotal = ($hasReturn && isset($netSaleTotal)) ? (float)$netSaleTotal : (float)$sale->total_net;
-                    $advAdjusted = (float)($sale->advance_adjusted ?? 0);
-                    $invGrossPaid = isset($grossPaid) ? (float)$grossPaid : $sale->gross_paid;
-                    $invRefunded = isset($refundedAmount) ? (float)$refundedAmount : $sale->refunded_amount;
-                    $invNetPaid = isset($netPaid) ? (float)$netPaid : $sale->net_paid;
-                    $dueAmount = isset($dueAmount) ? (float)$dueAmount : $sale->due_amount;
-                    $invCredit = isset($returnCredit) ? (float)$returnCredit : $sale->return_credit;
-                    $showReturnBox = $hasReturn && ($dispRet > 0.001 || (!empty($returnRecords) && count($returnRecords) > 0));
-                @endphp
                 <tr>
                     <td colspan="5" style="text-align: right; font-weight: bold;">TOTAL:</td>
                     <td style="text-align: right; font-weight: bold; background-color: rgba(224, 242, 254, 0.5);">
@@ -744,7 +769,7 @@
                                     <span style="color: #64748b; font-size: 10px;"> ({{ $rIt['return_invoice'] }})</span>
                                 @endif
                             </td>
-                            <td style="text-align: center; font-weight: 600; color: #dc2626;">
+                            <td style="text-align: center; font-weight: 600; color: #0f172a;">
                                 {{ ($rIt['qty'] == (int)$rIt['qty']) ? (int)$rIt['qty'] : number_format($rIt['qty'], 2) }} {{ $rIt['unit'] }}
                             </td>
                             <td class="rate-col" style="text-align: right;">{{ number_format($rIt['price'], 2) }}</td>
@@ -763,8 +788,8 @@
                         </tr>
                         @if($totalReturnExtraDisc > 0.001)
                         <tr>
-                            <td style="color: #64748b;">Return Deduction:</td>
-                            <td style="text-align: right; color: #64748b;">-{{ number_format($totalReturnExtraDisc, 2) }}</td>
+                            <td style="color: #dc2626;">Return Deduction:</td>
+                            <td style="text-align: right; color: #dc2626; font-weight: 600;">-{{ number_format($totalReturnExtraDisc, 2) }}</td>
                         </tr>
                         @endif
                         <tr>
@@ -801,9 +826,9 @@
                             <td style="text-align: right; font-weight: bold; color: #0284c7; padding-top: 5px;">{{ number_format($invCredit, 2) }}</td>
                         </tr>
                         @else
-                        <tr style="background: {{ $dueAmount > 0.001 ? '#fef2f2' : '#f0fdf4' }};">
-                            <td style="color: {{ $dueAmount > 0.001 ? '#dc2626' : '#16a34a' }}; font-weight: bold; padding-top: 5px;">Remaining Due:</td>
-                            <td style="text-align: right; font-weight: bold; color: {{ $dueAmount > 0.001 ? '#dc2626' : '#16a34a' }}; padding-top: 5px;">{{ number_format($dueAmount, 2) }}</td>
+                        <tr style="background: #f1f5f9;">
+                            <td style="color: {{ $dueAmount > 0.001 ? '#1e3a8a' : '#16a34a' }}; font-weight: bold; padding-top: 5px;">Remaining Due:</td>
+                            <td style="text-align: right; font-weight: bold; color: {{ $dueAmount > 0.001 ? '#1e3a8a' : '#16a34a' }}; padding-top: 5px;">{{ number_format($dueAmount, 2) }}</td>
                         </tr>
                         @endif
                     </table>
@@ -825,11 +850,6 @@
             <div class="footer-note">
                 Goods once sold can not be exchange<br>
                 or taken back without receipt
-                @if($hasReturn && $dispRet > 0.001)
-                    <div style="margin-top: 6px; color: #dc2626; font-size: 11px; font-weight: bold;">
-                        * Note: Return processed{{ !empty($returnDates) ? ' on ' . $returnDates : '' }}. Returned: Rs. {{ number_format($dispRet, 2) }} | Remaining Bill: Rs. {{ number_format($finalTotal, 2) }}.
-                    </div>
-                @endif
             </div>
             <div class="footer-sign">
                 <img src="{{ asset('assets/images/stamp.png') }}" style="width: 160px; height: auto; margin-top: -60px; margin-bottom: 5px; margin-right: 10px; display: inline-block; opacity: 0.85; transform: rotate(-12deg); mix-blend-mode: multiply;" alt="Stamp"><br>
