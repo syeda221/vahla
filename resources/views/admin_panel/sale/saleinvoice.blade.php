@@ -594,9 +594,13 @@
                     </td>
                 </tr>
                 @endif
-                @if($hasReturn && isset($netSaleTotal) && $netSaleTotal < $sale->total_net)
+                @php
+                    $dispRet = isset($returnedAmount) ? (float)$returnedAmount : max(0, (float)$sale->total_net - (float)($netSaleTotal ?? $sale->total_net));
+                    $finalTotal = ($hasReturn && isset($netSaleTotal)) ? (float)$netSaleTotal : (float)$sale->total_net;
+                @endphp
+                @if($hasReturn && $dispRet > 0.001)
                 <tr>
-                    <td colspan="5" style="text-align: right; font-weight: bold;">GROSS TOTAL:</td>
+                    <td colspan="5" style="text-align: right; font-weight: bold;">ORIGINAL TOTAL:</td>
                     <td style="text-align: right; font-weight: bold;">
                         {{ number_format($sale->total_net, 2) }}
                     </td>
@@ -605,28 +609,30 @@
                 <tr>
                     <td colspan="5" style="text-align: right; font-weight: bold; color: #dc2626;">RETURNED AMOUNT{{ !empty($returnDates) ? ' (' . $returnDates . ')' : '' }}:</td>
                     <td style="text-align: right; font-weight: bold; color: #dc2626;">
-                        -{{ number_format($sale->total_net - $netSaleTotal, 2) }}
+                        -{{ number_format($dispRet, 2) }}
                     </td>
                 </tr>
                 <tr>
-                    <td colspan="5" style="text-align: right; font-weight: bold;">NET TOTAL:</td>
+                    <td colspan="5" style="text-align: right; font-weight: bold;">REMAINING NET TOTAL:</td>
                     <td style="text-align: right; font-weight: bold; background-color: rgba(224, 242, 254, 0.5);">
-                        {{ number_format($netSaleTotal, 2) }}
+                        {{ number_format($finalTotal, 2) }}
                     </td>
                 </tr>
                 @else
                 <tr>
                     <td colspan="5" style="text-align: right; font-weight: bold;">TOTAL:</td>
                     <td style="text-align: right; font-weight: bold; background-color: rgba(224, 242, 254, 0.5);">
-                        {{ number_format($netSaleTotal ?? $sale->total_net, 2) }}
+                        {{ number_format($finalTotal, 2) }}
                     </td>
                 </tr>
                 @endif
                 @php
                     $advAdjusted = (float)($sale->advance_adjusted ?? 0);
-                    $paidAmount = (float)($sale->cash ?? 0) + (float)($sale->card ?? 0) + $advAdjusted;
-                    $finalTotal = ($hasReturn && isset($netSaleTotal)) ? (float)$netSaleTotal : (float)$sale->total_net;
-                    $dueAmount = max(0, $finalTotal - $paidAmount);
+                    $invGrossPaid = isset($grossPaid) ? (float)$grossPaid : $sale->gross_paid;
+                    $invRefunded = isset($refundedAmount) ? (float)$refundedAmount : $sale->refunded_amount;
+                    $invNetPaid = isset($netPaid) ? (float)$netPaid : $sale->net_paid;
+                    $dueAmount = isset($dueAmount) ? (float)$dueAmount : $sale->due_amount;
+                    $invCredit = isset($returnCredit) ? (float)$returnCredit : $sale->return_credit;
                 @endphp
                 @if($advAdjusted > 0.001)
                 <tr>
@@ -639,15 +645,38 @@
                 <tr>
                     <td colspan="5" style="text-align: right; font-weight: bold; padding-top: 6px;">PAID:</td>
                     <td style="text-align: right; font-weight: bold; color: #16a34a; padding-top: 6px;">
-                        {{ number_format($paidAmount, 2) }}
+                        {{ number_format($invGrossPaid, 2) }}
+                    </td>
+                </tr>
+                @if($invRefunded > 0.001)
+                <tr>
+                    <td colspan="5" style="text-align: right; font-weight: bold; color: #dc2626;">REFUNDED TO CUSTOMER:</td>
+                    <td style="text-align: right; font-weight: bold; color: #dc2626;">
+                        -{{ number_format($invRefunded, 2) }}
                     </td>
                 </tr>
                 <tr>
-                    <td colspan="5" style="text-align: right; font-weight: bold;">DUE:</td>
-                    <td style="text-align: right; font-weight: bold; color: #dc2626;">
+                    <td colspan="5" style="text-align: right; font-weight: bold; color: #15803d;">NET PAID (RETAINED):</td>
+                    <td style="text-align: right; font-weight: bold; color: #15803d;">
+                        {{ number_format($invNetPaid, 2) }}
+                    </td>
+                </tr>
+                @endif
+                @if($invCredit > 0.001)
+                <tr>
+                    <td colspan="5" style="text-align: right; font-weight: bold; color: #0284c7;">CUSTOMER CREDIT / OVERPAID:</td>
+                    <td style="text-align: right; font-weight: bold; color: #0284c7;">
+                        {{ number_format($invCredit, 2) }}
+                    </td>
+                </tr>
+                @else
+                <tr>
+                    <td colspan="5" style="text-align: right; font-weight: bold;">{{ ($hasReturn && $dispRet > 0.001) ? 'REMAINING DUE:' : 'DUE:' }}</td>
+                    <td style="text-align: right; font-weight: bold; color: {{ $dueAmount > 0.001 ? '#dc2626' : '#16a34a' }};">
                         {{ number_format($dueAmount, 2) }}
                     </td>
                 </tr>
+                @endif
             </tbody>
         </table>
 
@@ -664,9 +693,9 @@
             <div class="footer-note">
                 Goods once sold can not be exchange<br>
                 or taken back without receipt
-                @if($hasReturn)
+                @if($hasReturn && $dispRet > 0.001)
                     <div style="margin-top: 6px; color: #dc2626; font-size: 11px; font-weight: bold;">
-                        * Note: Return processed{{ !empty($returnDates) ? ' on ' . $returnDates : '' }}. Refund/Credit of Rs. {{ number_format($sale->total_net - $netSaleTotal, 2) }} applied.
+                        * Note: Return processed{{ !empty($returnDates) ? ' on ' . $returnDates : '' }}. Returned: Rs. {{ number_format($dispRet, 2) }} | Remaining Bill: Rs. {{ number_format($finalTotal, 2) }}.
                     </div>
                 @endif
             </div>

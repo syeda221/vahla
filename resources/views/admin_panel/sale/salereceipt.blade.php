@@ -449,7 +449,32 @@
             if ($exchangeReturn) {
                 $exchangeReturnedAmount = $exchangeReturn->items->sum('line_total');
             }
+            $linkedReturns = $sale->getValidReturns();
+            $saleReturnedAmount = $sale->returned_amount;
+            $saleEffectiveNet = $sale->effective_net;
         @endphp
+
+        @if($linkedReturns->count() > 0 && $saleReturnedAmount > 0.001)
+        <div class="divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
+        <div style="font-weight: bold; font-size: 11px; margin-bottom: 2px; color: #000;">Returned Items on This Invoice:</div>
+        <table class="items-table" style="margin-bottom: 4px;">
+            <tbody>
+                @foreach ($linkedReturns as $lRet)
+                    @foreach ($lRet->items as $retItem)
+                        <tr>
+                            <td style="width: 6%;">{{ $loop->iteration }}</td>
+                            <td style="width: 48%;">
+                                <span class="item-name">{{ $retItem->product_name ?: ($retItem->product->item_name ?? 'Item') }}</span>
+                            </td>
+                            <td style="width: 15%;" class="text-center">{{ (float)$retItem->qty }}</td>
+                            <td style="width: 13%;" class="text-end">{{ (fmod($retItem->price, 1) != 0) ? number_format($retItem->price, 2) : number_format($retItem->price, 0) }}</td>
+                            <td style="width: 18%;" class="text-end">-{{ (fmod($retItem->line_total, 1) != 0) ? number_format($retItem->line_total, 2) : number_format($retItem->line_total, 0) }}</td>
+                        </tr>
+                    @endforeach
+                @endforeach
+            </tbody>
+        </table>
+        @endif
 
         @if($exchangeReturn && $exchangeReturn->items->count() > 0)
         <div class="divider" style="border-top: 1px dashed #000; margin: 4px 0;"></div>
@@ -535,15 +560,26 @@
                 </div>
             @endif
 
+            @if ($saleReturnedAmount > 0.001)
+                <div class="tot-row">
+                    <span>Original Net:</span>
+                    <span>{{ (fmod($sale->total_net, 1) != 0) ? number_format($sale->total_net, 2) : number_format($sale->total_net, 0) }}</span>
+                </div>
+                <div class="tot-row">
+                    <span>Returned Amount:</span>
+                    <span>- {{ (fmod($saleReturnedAmount, 1) != 0) ? number_format($saleReturnedAmount, 2) : number_format($saleReturnedAmount, 0) }}</span>
+                </div>
+            @endif
+
             @php
-                $finalPayable = $sale->total_net - $exchangeReturnedAmount;
+                $finalPayable = $saleEffectiveNet - $exchangeReturnedAmount;
             @endphp
             <div class="tot-row grand-total">
                 @if($finalPayable < 0)
                     <span>REFUND TO CUSTOMER:</span>
                     <span>{{ (fmod($finalPayable, 1) != 0) ? number_format(abs($finalPayable), 2) : number_format(abs($finalPayable), 0) }}</span>
                 @else
-                    <span>TOTAL PAYABLE:</span>
+                    <span>{{ $saleReturnedAmount > 0.001 ? 'REMAINING PAYABLE:' : 'TOTAL PAYABLE:' }}</span>
                     <span>{{ (fmod($finalPayable, 1) != 0) ? number_format($finalPayable, 2) : number_format($finalPayable, 0) }}</span>
                 @endif
             </div>
@@ -564,12 +600,39 @@
             </div>
             @endif
             @php
-                $receiptPaid = (float)($sale->cash ?? 0) + (float)($sale->advance_adjusted ?? 0);
+                $receiptPaid = (float)($sale->cash ?? 0) + (float)($sale->card ?? 0) + (float)($sale->advance_adjusted ?? 0);
+                $receiptRefunded = $sale->refunded_amount;
+                $receiptNetPaid = $sale->net_paid;
+                $receiptDue = $sale->due_amount;
+                $receiptCredit = $sale->return_credit;
             @endphp
             <div class="tot-row">
                 <span>Paid Amount:</span>
                 <span>{{ (fmod($receiptPaid, 1) != 0) ? number_format($receiptPaid, 2) : number_format($receiptPaid, 0) }}</span>
             </div>
+            @if($receiptRefunded > 0.001)
+            <div class="tot-row">
+                <span>Refund Paid:</span>
+                <span>- {{ (fmod($receiptRefunded, 1) != 0) ? number_format($receiptRefunded, 2) : number_format($receiptRefunded, 0) }}</span>
+            </div>
+            <div class="tot-row">
+                <span>Net Paid:</span>
+                <span>{{ (fmod($receiptNetPaid, 1) != 0) ? number_format($receiptNetPaid, 2) : number_format($receiptNetPaid, 0) }}</span>
+            </div>
+            @endif
+            @if($saleReturnedAmount > 0.001)
+                @if($receiptCredit > 0.001)
+                <div class="tot-row">
+                    <span>Customer Credit:</span>
+                    <span>{{ (fmod($receiptCredit, 1) != 0) ? number_format($receiptCredit, 2) : number_format($receiptCredit, 0) }}</span>
+                </div>
+                @else
+                <div class="tot-row">
+                    <span>Remaining Due:</span>
+                    <span>{{ (fmod($receiptDue, 1) != 0) ? number_format($receiptDue, 2) : number_format($receiptDue, 0) }}</span>
+                </div>
+                @endif
+            @endif
             @if($sale->change > 0)
             <div class="tot-row">
                 <span>Change{{ $sale->change_account ? ' ('.$sale->change_account->title.')' : '' }}:</span>
@@ -579,7 +642,7 @@
 
             @if(!$isWalkin)
             @php
-                $finalBalance = $previousBalance + $sale->total_net - $sale->cash;
+                $finalBalance = $previousBalance + $saleEffectiveNet - $receiptNetPaid;
             @endphp
             <div class="tot-row closing-bal">
                 <span>CLOSING BALANCE:</span>

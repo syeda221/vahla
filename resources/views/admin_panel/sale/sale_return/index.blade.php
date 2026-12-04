@@ -44,12 +44,13 @@
                                     <tbody>
                                         @foreach ($returns as $return)
                                             @php
-                                                $isPartialReturn =
-                                                    $return->sale &&
-                                                    $return->total_returned < $return->original_net_amount;
                                                 $isFullReturn =
                                                     $return->sale &&
-                                                    $return->total_returned >= $return->original_net_amount;
+                                                    ($return->sale->sale_status === 'returned' ||
+                                                     $return->sale->return_status === 'full' ||
+                                                     ($return->original_net_amount > 0 && $return->total_returned >= ($return->original_net_amount - 0.01)));
+                                                $isPartialReturn =
+                                                    $return->sale && !$isFullReturn && $return->total_returned > 0;
                                             @endphp
                                             <tr>
                                                 <td>{{ $return->id }}</td>
@@ -101,7 +102,11 @@
                                                 {{-- New Due Amount --}}
                                                 <td class="text-warning">
                                                     @if ($return->sale)
-                                                        <strong>{{ number_format($return->new_due_amount, 2) }}</strong>
+                                                        @if (($return->return_credit ?? 0) > 0.001)
+                                                            <strong class="text-info">Credit: {{ number_format($return->return_credit, 2) }}</strong>
+                                                        @else
+                                                            <strong>{{ number_format($return->new_due_amount, 2) }}</strong>
+                                                        @endif
                                                     @else
                                                         <span class="text-muted">N/A</span>
                                                     @endif

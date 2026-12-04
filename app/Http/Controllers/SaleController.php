@@ -195,7 +195,7 @@ class SaleController extends Controller
 
         $stats = [
             'total_count' => $allStatsSales->count(),
-            'total_net' => (float) $allStatsSales->sum('total_net'),
+            'total_net' => (float) $allStatsSales->sum(fn($s) => $s->effective_net),
             'total_paid' => 0,
             'total_due' => 0,
             'total_discount' => (float) $allStatsSales->sum('total_extradiscount'),
@@ -203,7 +203,9 @@ class SaleController extends Controller
             'draft_count' => $allStatsSales->where('sale_status', 'draft')->count(),
             'booked_count' => $allStatsSales->where('sale_status', 'booked')->count(),
             'returned_count' => $allStatsSales->filter(function($s) {
-                return in_array($s->sale_status, ['returned', 1, '1']) || ($s->returns && $s->returns->count() > 0);
+                return in_array($s->sale_status, ['returned', 1, '1'])
+                    || ($s->return_status ?? 'none') !== 'none'
+                    || ($s->returns && $s->returns->count() > 0);
             })->count(),
         ];
 
@@ -216,21 +218,15 @@ class SaleController extends Controller
         $totalDue = 0;
         foreach ($sales as $s) {
             if ($s->sale_type !== 'quotation') {
-                $sNet = (float) $s->total_net;
-                $sPaid = max(0, (float) ($s->cash ?? 0) + (float) ($s->card ?? 0));
-                if ((float) ($s->change ?? 0) > 0) {
-                    $sPaid = max(0, $sPaid - (float) $s->change);
-                }
-                $sPaid = min($sNet, $sPaid);
-                $totalPaid += $sPaid;
-                $totalDue += max(0, $sNet - $sPaid);
+                $totalPaid += $s->net_paid;
+                $totalDue += $s->due_amount;
             }
         }
         $stats['total_paid'] = (float) $totalPaid;
         $stats['total_due'] = (float) $totalDue;
+        $stats['total_net'] = (float) $sales->sum(fn($s) => $s->effective_net);
 
         if ($request->has('status') && $request->status != 'all') {
-            $stats['total_net'] = (float) $sales->sum('total_net');
             $stats['total_discount'] = (float) $sales->sum('total_extradiscount');
         }
 
@@ -1164,7 +1160,7 @@ class SaleController extends Controller
         $items = $this->_getSaleItems($sale);
         $isEstimate = request()->query('type') === 'estimate';
 
-        // Calculate returned quantities
+        // Calculate returned quantities (supports products, variants, sets, and manual items)
         $totalOriginalPieces = 0;
         $totalReturnedPieces = 0;
         $returnedItemsMap = [];
@@ -1173,20 +1169,32 @@ class SaleController extends Controller
             foreach ($sale->returns as $ret) {
                 if (in_array($ret->status, ['posted', 'approved', 'completed', 'returned']) || in_array($ret->return_status, ['approved', 'completed']) || empty($ret->status)) {
                     foreach ($ret->items as $rItem) {
-                        $key = $rItem->product_id;
+                        if (!empty($rItem->product_set_id)) {
+                            $key = 'SET_' . $rItem->product_set_id;
+                        } elseif ($rItem->is_manual || empty($rItem->product_id)) {
+                            $key = 'MANUAL_' . strtolower(trim((string) $rItem->product_name));
+                        } else {
+                            $key = 'PROD_' . $rItem->product_id;
+                        }
                         if (!isset($returnedItemsMap[$key])) {
                             $returnedItemsMap[$key] = 0;
                         }
-                        $returnedItemsMap[$key] += $rItem->qty;
+                        $returnedItemsMap[$key] += (float) $rItem->qty;
                     }
                 }
             }
         }
 
-        $netSaleTotal = 0;
-        $items = $items->map(function ($item) use (&$returnedItemsMap, &$totalOriginalPieces, &$totalReturnedPieces, &$netSaleTotal) {
+        $items = $items->map(function ($item) use (&$returnedItemsMap, &$totalOriginalPieces, &$totalReturnedPieces) {
             $totalOriginalPieces += $item['total_pieces'];
-            $key = $item['product_id'];
+            if (!empty($item['is_set']) && !empty($item['product_set_id'])) {
+                $key = 'SET_' . $item['product_set_id'];
+            } elseif (!empty($item['is_manual']) || empty($item['product_id'])) {
+                $cleanName = preg_replace('/\s*\(Manual\)\s*$/i', '', (string) ($item['item_name'] ?? ''));
+                $key = 'MANUAL_' . strtolower(trim($cleanName));
+            } else {
+                $key = 'PROD_' . $item['product_id'];
+            }
             
             if (isset($returnedItemsMap[$key]) && $returnedItemsMap[$key] > 0) {
                 $deductQty = min($item['total_pieces'], $returnedItemsMap[$key]);
@@ -1206,29 +1214,28 @@ class SaleController extends Controller
                 
                 $returnedItemsMap[$key] -= $deductQty;
                 $totalReturnedPieces += $deductQty;
-                $netSaleTotal += $netTotal;
             } else {
                 $item['returned_qty'] = 0;
-                $netSaleTotal += $item['total'];
             }
             return $item;
         });
 
-        // Compute true net sale total accounting for discounts, shipping, and returns
-        if ($totalReturnedPieces > 0) {
-            $netSaleTotal = max(0, round(($netSaleTotal - (float)($sale->total_extradiscount ?? 0)) + (float)($sale->shipping_charges ?? 0) + (float)($sale->cutting_charges ?? 0), 2));
-        } else {
-            $netSaleTotal = (float)$sale->total_net;
-        }
+        $returnedAmount = $sale->returned_amount;
+        $refundedAmount = $sale->refunded_amount;
+        $netSaleTotal = $sale->effective_net;
+        $grossPaid = $sale->gross_paid;
+        $netPaid = $sale->net_paid;
+        $dueAmount = $sale->due_amount;
+        $returnCredit = $sale->return_credit;
 
-        // Exclude items that have been fully returned if you don't want to show them?
-        // Wait, showing them as 0 qty is probably fine or we can filter them.
-        // Let's filter them out if net pieces is 0 so the invoice only shows remaining items
+        // Filter out items only if both net pieces and returned_qty are 0
         $items = $items->filter(function($item) {
             return $item['total_pieces'] > 0 || $item['returned_qty'] > 0;
         })->values();
 
-        $isFullReturn = ($totalOriginalPieces > 0 && $totalReturnedPieces >= $totalOriginalPieces);
+        $isFullReturn = ($sale->sale_status === 'returned')
+            || ($sale->return_status === 'full')
+            || ($totalOriginalPieces > 0 && $totalReturnedPieces >= ($totalOriginalPieces - 0.001));
 
         // Calculate Balances for Invoice
         $previousBalance = 0;
@@ -1274,6 +1281,12 @@ class SaleController extends Controller
             'isEstimate' => $isEstimate,
             'isFullReturn' => $isFullReturn,
             'netSaleTotal' => $netSaleTotal,
+            'returnedAmount' => $returnedAmount,
+            'refundedAmount' => $refundedAmount,
+            'grossPaid' => $grossPaid,
+            'netPaid' => $netPaid,
+            'dueAmount' => $dueAmount,
+            'returnCredit' => $returnCredit,
             'totalReturnedPieces' => $totalReturnedPieces,
             'totalOriginalPieces' => $totalOriginalPieces,
         ]);
@@ -1447,7 +1460,7 @@ class SaleController extends Controller
             abort(403, 'Unauthorized: You do not have permission to print sale receipts.');
         }
 
-        $sale = Sale::with('customer_relation')->findOrFail($id);
+        $sale = Sale::with(['customer_relation', 'returns.items.product'])->findOrFail($id);
         $items = $this->_getSaleItems($sale);
 
         // Logic for Previous Balance (copied from saleinvoice)
@@ -1472,7 +1485,7 @@ class SaleController extends Controller
                 $previousBalance = $balanceService->getCustomerBalance($sale->customer_id);
             }
         }
-        $currentBalance = $previousBalance + $sale->total_net;
+        $currentBalance = $previousBalance + $sale->effective_net;
 
         return view('admin_panel.sale.salereceipt', [
             'sale' => $sale,
@@ -4017,7 +4030,7 @@ class SaleController extends Controller
      */
     public function getSaleAdvanceInfo($id)
     {
-        $sale = Sale::with("customer_relation")->findOrFail($id);
+        $sale = Sale::with(['customer_relation', 'returns'])->findOrFail($id);
 
         if (!$sale->customer_id) {
             return response()->json([
@@ -4028,15 +4041,8 @@ class SaleController extends Controller
 
         $customer = $sale->customer_relation ?? \App\Models\Customer::find($sale->customer_id);
 
-        $allSales = Sale::where("customer_id", $sale->customer_id)->get();
-        $totalNet = (float) $allSales->sum("total_net");
-        $totalDirectPaid = (float) $allSales->sum(function($s) {
-            return (float)($s->cash ?? 0) + (float)($s->card ?? 0);
-        });
-        $totalAdvAdjusted = (float) $allSales->sum(function($s) {
-            return (float)($s->advance_adjusted ?? 0);
-        });
-        $totalInvoicesDue = max(0, $totalNet - ($totalDirectPaid + $totalAdvAdjusted));
+        $allSales = Sale::with('returns')->where("customer_id", $sale->customer_id)->get();
+        $totalInvoicesDue = round((float) $allSales->sum(fn($s) => $s->due_amount), 2);
 
         // Fetch latest closing balance from CustomerLedger
         $lastLedger = \App\Models\CustomerLedger::where("customer_id", $sale->customer_id)
@@ -4064,7 +4070,9 @@ class SaleController extends Controller
             "invoice_no" => $sale->invoice_no,
             "customer_id" => $sale->customer_id,
             "customer_name" => $displayName,
-            "total_net" => (float)$sale->total_net,
+            "original_total_net" => (float)$sale->total_net,
+            "returned_amount" => $sale->returned_amount,
+            "total_net" => $sale->effective_net,
             "advance_already_adjusted" => (float)($sale->advance_adjusted ?? 0),
             "due_amount" => round($due, 2),
             "available_advance" => $availableAdvance,
@@ -4078,7 +4086,7 @@ class SaleController extends Controller
      */
     public function settleFromAdvance(Request $request, $id)
     {
-        $sale = Sale::findOrFail($id);
+        $sale = Sale::with('returns')->findOrFail($id);
 
         if (!$sale->customer_id) {
             return response()->json([
@@ -4089,15 +4097,8 @@ class SaleController extends Controller
 
         $customer = $sale->customer_relation ?? \App\Models\Customer::find($sale->customer_id);
 
-        $allSales = Sale::where("customer_id", $sale->customer_id)->get();
-        $totalNet = (float) $allSales->sum("total_net");
-        $totalDirectPaid = (float) $allSales->sum(function($s) {
-            return (float)($s->cash ?? 0) + (float)($s->card ?? 0);
-        });
-        $totalAdvAdjusted = (float) $allSales->sum(function($s) {
-            return (float)($s->advance_adjusted ?? 0);
-        });
-        $totalInvoicesDue = max(0, $totalNet - ($totalDirectPaid + $totalAdvAdjusted));
+        $allSales = Sale::with('returns')->where("customer_id", $sale->customer_id)->get();
+        $totalInvoicesDue = round((float) $allSales->sum(fn($s) => $s->due_amount), 2);
 
         // Fetch current customer available advance
         $lastLedger = \App\Models\CustomerLedger::where("customer_id", $sale->customer_id)

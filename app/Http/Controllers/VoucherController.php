@@ -3855,7 +3855,8 @@ class VoucherController extends Controller
                 }
             }
 
-            $sales = \App\Models\Sale::where('customer_id', $customerId)
+            $sales = \App\Models\Sale::with('returns')
+                ->where('customer_id', $customerId)
                 ->where(function ($q) {
                     $q->whereNull('sale_type')->orWhereNotIn('sale_type', ['quotation', 'sales_order']);
                 })
@@ -3866,8 +3867,9 @@ class VoucherController extends Controller
             $totalSalesDue = 0;
 
             foreach ($sales as $sale) {
-                $totalNet = (float) ($sale->total_net > 0 ? $sale->total_net : ($sale->total_bill_amount ?? 0));
-                $rawPaid = (float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0);
+                $hasNetOrReturn = ($sale->total_net > 0 || $sale->returned_amount > 0);
+                $totalNet = $hasNetOrReturn ? $sale->effective_net : (float) ($sale->total_bill_amount ?? 0);
+                $rawPaid = $sale->net_paid;
                 $creditBack = (float) ($oldAllocMap[(string) $sale->id] ?? 0);
 
                 $paid = max(0, $rawPaid - $creditBack);

@@ -10,7 +10,8 @@ class Sale extends Model
     protected $fillable = [
         'customer_id', 'warehouse_id', 'reference', 'total_amount_Words', 'total_bill_amount',
         'overall_discount_type', 'overall_discount_value',
-        'total_extradiscount', 'shipping_charges', 'cutting_charges', 'total_net', 'cash', 'card', 'change', 'change_account_id',
+        'total_extradiscount', 'shipping_charges', 'cutting_charges', 'total_net',
+        'returned_amount', 'return_status', 'cash', 'card', 'change', 'change_account_id',
         'advance_adjusted', 'advance_settlement_note',
         'total_items', 'discount_type', 'sale_status', 'invoice_no', 'is_booking',
         'sale_type', 'delivery_status', 'parent_quotation_id', 'attachment', 'comment'
@@ -140,21 +141,137 @@ class Sale extends Model
         'shipping_charges' => 'decimal:2',
         'cutting_charges' => 'decimal:2',
         'total_net' => 'decimal:2',
+        'returned_amount' => 'decimal:2',
     ];
 
-    public function getTotalPaidAttribute()
+    /**
+     * Get posted/active SaleReturn records for this sale without triggering N+1 when eager-loaded.
+     */
+    public function getValidReturns()
     {
-        $paid = (float)($this->cash ?? 0) + (float)($this->card ?? 0) + (float)($this->advance_adjusted ?? 0);
-        $change = (float)($this->change ?? 0);
+        $returns = $this->relationLoaded('returns')
+            ? $this->getRelation('returns')
+            : $this->returns()->get();
+
+        return $returns->filter(function ($ret) {
+            $status = strtolower(trim((string) ($ret->status ?? '')));
+            if ($status !== '' && !in_array($status, ['posted', 'approved', 'completed', 'returned'], true)) {
+                return false;
+            }
+            if (!empty($ret->return_status) && !in_array(strtolower(trim((string) $ret->return_status)), ['approved', 'completed'], true)) {
+                return false;
+            }
+            return true;
+        });
+    }
+
+    /**
+     * Total net amount returned against this invoice.
+     */
+    public function getReturnedAmountAttribute()
+    {
+        if ($this->relationLoaded('returns')) {
+            return round((float) $this->getValidReturns()->sum('net_amount'), 2);
+        }
+
+        if (array_key_exists('returned_amount', $this->attributes) && $this->attributes['returned_amount'] !== null) {
+            return round((float) $this->attributes['returned_amount'], 2);
+        }
+
+        return round((float) $this->getValidReturns()->sum('net_amount'), 2);
+    }
+
+    /**
+     * Total cash/bank refund actually paid out to customer across returns for this invoice.
+     */
+    public function getRefundedAmountAttribute()
+    {
+        return round((float) $this->getValidReturns()->sum('paid'), 2);
+    }
+
+    /**
+     * Remaining net invoice value after subtracting returned items.
+     */
+    public function getEffectiveNetAttribute()
+    {
+        return round(max(0, (float) $this->total_net - $this->returned_amount), 2);
+    }
+
+    /**
+     * Original amount paid on this invoice (cash + card + advance adjusted - change given).
+     */
+    public function getGrossPaidAttribute()
+    {
+        $paid = (float) ($this->cash ?? 0) + (float) ($this->card ?? 0) + (float) ($this->advance_adjusted ?? 0);
+        $change = (float) ($this->change ?? 0);
         if ($change > 0) {
             $paid = max(0, $paid - $change);
         }
-        return min((float)$this->total_net, max(0, $paid));
+
+        return round(min((float) $this->total_net, max(0, $paid)), 2);
     }
 
+    /**
+     * Net payment retained on this invoice after deducting any cash/bank refunds paid back.
+     */
+    public function getNetPaidAttribute()
+    {
+        return round(max(0, $this->gross_paid - $this->refunded_amount), 2);
+    }
+
+    public function getTotalPaidAttribute()
+    {
+        return $this->net_paid;
+    }
+
+    /**
+     * Remaining receivable due on this invoice after returns and refunds.
+     */
     public function getDueAmountAttribute()
     {
-        return max(0, (float)$this->total_net - $this->total_paid);
+        return round(max(0, $this->effective_net - $this->net_paid), 2);
+    }
+
+    /**
+     * Overpaid/credit amount left with customer when retained payments exceed remaining net invoice.
+     */
+    public function getReturnCreditAttribute()
+    {
+        return round(max(0, $this->net_paid - $this->effective_net), 2);
+    }
+
+    /**
+     * Recompute and persist returned_amount, return_status, and full-return sale_status on this invoice.
+     */
+    public function syncReturnSummary(): void
+    {
+        $this->load(['items', 'returns.items']);
+
+        $validReturns = $this->getValidReturns();
+        $returnedAmount = round((float) $validReturns->sum('net_amount'), 2);
+
+        $totalSoldPieces = (float) $this->items->sum(function ($item) {
+            return $item->total_pieces > 0 ? (float) $item->total_pieces : (float) $item->qty;
+        });
+        $totalReturnedPieces = (float) $validReturns->sum(function ($ret) {
+            return (float) $ret->items->sum('qty');
+        });
+
+        $isFullReturn = ($totalSoldPieces > 0 && $totalReturnedPieces >= ($totalSoldPieces - 0.001))
+            || ((float) $this->total_net > 0 && $returnedAmount >= ((float) $this->total_net - 0.01));
+
+        if ($isFullReturn && ($returnedAmount > 0.001 || $totalReturnedPieces > 0.001)) {
+            $returnStatus = 'full';
+            $this->sale_status = 'returned';
+        } elseif ($returnedAmount > 0.001 || $totalReturnedPieces > 0.001) {
+            $returnStatus = 'partial';
+        } else {
+            $returnStatus = 'none';
+        }
+
+        $this->returned_amount = $returnedAmount;
+        $this->return_status = $returnStatus;
+        $this->save();
     }
 
 }
