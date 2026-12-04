@@ -125,14 +125,18 @@ class BalanceService
 
         $this->ensureCustomerOpeningBalance($customer);
 
-        // Get opening balance (balance before start date)
-        $openingBalance = $this->getCustomerBalanceBeforeDate($customerId, $startDate);
+        $startDateStr = \Carbon\Carbon::parse($startDate)->format('Y-m-d');
+        $endDateStr = \Carbon\Carbon::parse($endDate)->format('Y-m-d');
 
-        // Get journal entries in range
+        // Get opening balance (balance before start date)
+        $openingBalance = $this->getCustomerBalanceBeforeDate($customerId, $startDateStr);
+
+        // Get journal entries in range (strict chronological: date, opening entries first, then ID)
         $entries = JournalEntry::where('party_type', Customer::class)
             ->where('party_id', $customerId)
-            ->whereBetween('entry_date', [$startDate, $endDate])
-            ->orderBy('entry_date', 'asc')
+            ->whereBetween('entry_date', [$startDateStr, $endDateStr])
+            ->orderByRaw('DATE(entry_date) ASC')
+            ->orderByRaw('CASE WHEN source_type = ? THEN 0 ELSE 1 END ASC', [Customer::class])
             ->orderBy('id', 'asc')
             ->get();
 
@@ -346,15 +350,20 @@ class BalanceService
             })
             ->select('id', 'invoice_no', 'net_amount', 'purchase_date')
             ->get()
-            ->map(fn($p) => [
-                'source_type' => 'Purchase',
-                'source_id'   => $p->id,
-                'date'        => $p->purchase_date ? \Carbon\Carbon::parse($p->purchase_date)->format('Y-m-d') : now()->format('Y-m-d'),
-                'description' => 'Purchase Invoice #' . ($p->invoice_no ?? 'PINV-' . str_pad($p->id, 4, '0', STR_PAD_LEFT)),
-                'debit'       => 0,
-                'credit'      => (float) $p->net_amount, // Cr = we owe vendor more
-                'sort_date'   => $p->purchase_date ? \Carbon\Carbon::parse($p->purchase_date)->format('Y-m-d') : now()->format('Y-m-d'),
-            ]);
+            ->map(function ($p) {
+                $d = $p->purchase_date ? \Carbon\Carbon::parse($p->purchase_date)->format('Y-m-d') : now()->format('Y-m-d');
+                return [
+                    'source_type'   => 'Purchase',
+                    'source_id'     => $p->id,
+                    'date'          => $d,
+                    'description'   => 'Purchase Invoice #' . ($p->invoice_no ?? 'PINV-' . str_pad($p->id, 4, '0', STR_PAD_LEFT)),
+                    'debit'         => 0,
+                    'credit'        => (float) $p->net_amount, // Cr = we owe vendor more
+                    'sort_date'     => $d,
+                    'sort_priority' => 1,
+                    'sort_id'       => (int) $p->id,
+                ];
+            });
 
         // Purchase Returns in range (Reduce payable)
         $returns = DB::table('purchase_returns')
@@ -369,15 +378,20 @@ class BalanceService
             })
             ->select('id', 'return_invoice', 'net_amount', 'return_date')
             ->get()
-            ->map(fn($r) => [
-                'source_type' => 'PurchaseReturn',
-                'source_id'   => $r->id,
-                'date'        => $r->return_date ? \Carbon\Carbon::parse($r->return_date)->format('Y-m-d') : now()->format('Y-m-d'),
-                'description' => 'Purchase Return #' . ($r->return_invoice ?? 'PRET-' . str_pad($r->id, 4, '0', STR_PAD_LEFT)),
-                'debit'       => (float) $r->net_amount, // Dr = reduces what we owe
-                'credit'      => 0,
-                'sort_date'   => $r->return_date ? \Carbon\Carbon::parse($r->return_date)->format('Y-m-d') : now()->format('Y-m-d'),
-            ]);
+            ->map(function ($r) {
+                $d = $r->return_date ? \Carbon\Carbon::parse($r->return_date)->format('Y-m-d') : now()->format('Y-m-d');
+                return [
+                    'source_type'   => 'PurchaseReturn',
+                    'source_id'     => $r->id,
+                    'date'          => $d,
+                    'description'   => 'Purchase Return #' . ($r->return_invoice ?? 'PRET-' . str_pad($r->id, 4, '0', STR_PAD_LEFT)),
+                    'debit'         => (float) $r->net_amount, // Dr = reduces what we owe
+                    'credit'        => 0,
+                    'sort_date'     => $d,
+                    'sort_priority' => 2,
+                    'sort_id'       => (int) $r->id,
+                ];
+            });
 
         // Payments in range: AP debit journal entries against this vendor (excluding duplicate purchase/return voucher entries)
         $apId = $this->getAccountsPayableId();
@@ -394,25 +408,43 @@ class BalanceService
                          ->whereDate('entry_date', '<=', $endDateStr);
                   });
             })
-            ->orderBy('entry_date')
-            ->orderBy('id')
+            ->orderByRaw('DATE(entry_date) ASC')
+            ->orderBy('id', 'asc')
             ->get()
-            ->map(fn($e) => [
-                'source_type' => $e->source_type,
-                'source_id'   => $e->source_id,
-                'date'        => $e->entry_date instanceof \Carbon\Carbon ? $e->entry_date->format('Y-m-d') : (string)$e->entry_date,
-                'description' => $e->description,
-                'debit'       => (float) $e->debit,   // Dr = reduces what we owe
-                'credit'      => (float) $e->credit,  // Cr = increases what we owe (e.g. refunds/adjustments)
-                'sort_date'   => $e->entry_date instanceof \Carbon\Carbon ? $e->entry_date->format('Y-m-d') : (string)$e->entry_date,
-            ]);
+            ->map(function ($e) {
+                $d = $e->entry_date instanceof \Carbon\Carbon
+                    ? $e->entry_date->format('Y-m-d')
+                    : ($e->entry_date ? \Carbon\Carbon::parse($e->entry_date)->format('Y-m-d') : now()->format('Y-m-d'));
+                $isOpening = ($e->source_type === \App\Models\Vendor::class);
+                return [
+                    'source_type'   => $e->source_type,
+                    'source_id'     => $e->source_id,
+                    'date'          => $d,
+                    'description'   => $e->description,
+                    'debit'         => (float) $e->debit,   // Dr = reduces what we owe
+                    'credit'        => (float) $e->credit,  // Cr = increases what we owe (e.g. refunds/adjustments)
+                    'sort_date'     => $d,
+                    'sort_priority' => $isOpening ? 0 : 3,
+                    'sort_id'       => (int) $e->id,
+                ];
+            });
 
-        // Merge & sort
+        // Merge & sort strictly by date, priority (opening -> purchase -> return -> payment), then ID
         $all = collect([])
             ->merge($purchases)
             ->merge($returns)
             ->merge($payments)
-            ->sortBy('sort_date')
+            ->sort(function ($a, $b) {
+                $cmp = strcmp((string) ($a['sort_date'] ?? ''), (string) ($b['sort_date'] ?? ''));
+                if ($cmp !== 0) {
+                    return $cmp;
+                }
+                $pCmp = ((int) ($a['sort_priority'] ?? 9)) <=> ((int) ($b['sort_priority'] ?? 9));
+                if ($pCmp !== 0) {
+                    return $pCmp;
+                }
+                return ((int) ($a['sort_id'] ?? 0)) <=> ((int) ($b['sort_id'] ?? 0));
+            })
             ->values();
 
         $runningBalance = $openingBalance;

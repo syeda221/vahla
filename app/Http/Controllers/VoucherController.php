@@ -3822,6 +3822,18 @@ class VoucherController extends Controller
         }
     }
 
+    /**
+     * Compare unpaid customer invoices or vendor bills chronologically by bill date, then ID.
+     */
+    private function compareChronologicalBills(array $a, array $b): int
+    {
+        $dateCmp = strcmp((string) ($a['date'] ?? ''), (string) ($b['date'] ?? ''));
+        if ($dateCmp !== 0) {
+            return $dateCmp;
+        }
+        return ((int) ($a['id'] ?? 0)) <=> ((int) ($b['id'] ?? 0));
+    }
+
     public function getCustomerUnpaidInvoices($customerId, Request $request)
     {
         try {
@@ -3886,6 +3898,8 @@ class VoucherController extends Controller
                     $totalSalesDue += $due;
                 }
             }
+
+            usort($invoices, [$this, 'compareChronologicalBills']);
 
             $balanceService = app(\App\Services\BalanceService::class);
             $totalLedgerBalance = $balanceService->getCustomerBalance($customerId) + $oldTotalSettlement;
@@ -4522,6 +4536,8 @@ class VoucherController extends Controller
                     $totalPurchasesDue += $due;
                 }
             }
+
+            usort($bills, [$this, 'compareChronologicalBills']);
 
             $balanceService = app(\App\Services\BalanceService::class);
             $totalLedgerBalance = $this->getLiveVendorClosingBalance((int) $vendorId, $balanceService) + $oldTotalSettlement;
