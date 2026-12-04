@@ -266,8 +266,12 @@
              $row.find('.size-w').val(pRes.width || '-');
              $row.find('.size-mode-text').val(pRes.size_mode || '-');
 
-            // Set default discount
-            $row.find('.discount-value').val(pRes.sale_discount_percent || 0);
+            // Set default discount (apply product sale discount only in Retail mode, never in Wholesale mode)
+            const saleDisc = parseFloat(pRes.sale_discount_percent) || 0;
+            $row.data('sale_discount_percent', saleDisc);
+            $row.find('.discount-toggle').attr('data-type', 'percent').data('type', 'percent').text('%');
+            $row.find('.discount-type-hidden').val('percent');
+            $row.find('.discount-value').val(rowMode === 'wholesale' ? 0 : saleDisc);
 
             $row.data('size_mode', pRes.size_mode);
             $row.data('pieces_per_box', pRes.pieces_per_box || 1);
@@ -1102,7 +1106,11 @@
             $row.find('.size-w').val(data.width || '-');
             $row.find('.size-mode-text').val(data.size_mode || '-');
             
-            $row.find('.discount-value').val(data.sale_discount_percent || 0);
+            const saleDisc = parseFloat(data.sale_discount_percent) || 0;
+            $row.data('sale_discount_percent', saleDisc);
+            $row.find('.discount-toggle').attr('data-type', 'percent').data('type', 'percent').text('%');
+            $row.find('.discount-type-hidden').val('percent');
+            $row.find('.discount-value').val(rowMode === 'wholesale' ? 0 : saleDisc);
             
             $row.data('size_mode', data.size_mode);
             $row.data('pieces_per_box', data.pieces_per_box || 1);
@@ -1529,9 +1537,16 @@
                 $row.find('.visible-price').val(pieceRate);
                 $row.find('.price-per-piece').val(pieceRate);
             }
+
+            // Sale discount applies only in Retail mode, not in Wholesale mode
+            const saleDisc = parseFloat($row.data('sale_discount_percent')) || 0;
+            $row.find('.discount-toggle').attr('data-type', 'percent').data('type', 'percent').text('%');
+            $row.find('.discount-type-hidden').val('percent');
+            $row.find('.discount-value').val(newMode === 'wholesale' ? 0 : saleDisc);
             
             computeRow($row);
             updateGrandTotals();
+            if (typeof refreshPostedState === 'function') refreshPostedState();
         });
 
         // Enter on any editable input -> compute row, add new row & open product select

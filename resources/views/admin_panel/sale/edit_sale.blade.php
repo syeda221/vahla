@@ -3085,6 +3085,7 @@
                 $row.data('size_mode', it.size_mode);
                 $row.data('pieces_per_box', it.ppb);
                 $row.data('price_per_m2', 0);
+                $row.data('sale_discount_percent', parseFloat(it.sale_discount_percent) || 0);
 
                 $row.find('.pack-qty').val(it.ppb);
                 applyRowUnitMode($row, it.size_mode);
