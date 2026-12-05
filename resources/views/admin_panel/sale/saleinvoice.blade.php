@@ -505,15 +505,6 @@
             $showReturnBox = $hasReturn && ($dispRet > 0.001 || (!empty($returnRecords) && count($returnRecords) > 0));
         @endphp
 
-        @if($showReturnBox)
-        <div class="return-top-note">
-            <i class="fa-solid fa-circle-info me-1" style="color: #3b82f6;"></i>
-            Note: Return processed{{ !empty($returnDates) ? ' on ' . $returnDates : '' }}.
-            Returned: <span style="color: #dc2626; font-weight: bold;">Rs. {{ number_format($dispRet, 2) }}</span>
-            | Remaining Bill: <strong style="color: #1e40af;">Rs. {{ number_format($finalTotal, 2) }}</strong>.
-        </div>
-        @endif
-
         <!-- Table -->
         <table class="pad-table">
             <thead>
@@ -848,6 +839,14 @@
         <!-- Footer -->
         <div class="pad-footer">
             <div class="footer-note">
+                @if($showReturnBox)
+                <div class="return-top-note" style="margin-bottom: 8px; font-weight: normal;">
+                    <i class="fa-solid fa-circle-info me-1" style="color: #3b82f6;"></i>
+                    Note: Return processed{{ !empty($returnDates) ? ' on ' . $returnDates : '' }}.
+                    Returned: <span style="color: #dc2626; font-weight: bold;">Rs. {{ number_format($dispRet, 2) }}</span>
+                    | Remaining Bill: <strong style="color: #1e40af;">Rs. {{ number_format($finalTotal, 2) }}</strong>.
+                </div>
+                @endif
                 Goods once sold can not be exchange<br>
                 or taken back without receipt
             </div>
