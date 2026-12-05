@@ -473,6 +473,11 @@
 
                         let invDisplay = s.invoice_no || ('INVSLE-' + s.id);
 
+                        let netDisplay = parseFloat(s.total_net || 0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+                        if (parseFloat(s.returned_amount || 0) > 0.001 && s.original_net !== undefined) {
+                            netDisplay = `<small class="text-muted text-decoration-line-through d-block" style="font-size:10px;">${parseFloat(s.original_net).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2})}</small><span class="text-primary">${netDisplay}</span>`;
+                        }
+
                         // Desktop Row
                         html += `<tr data-qty="${rowQty}" data-total="${rowTotal}" data-net="${s.total_net}" data-return="${returnTotal}">
                             <td class="text-center text-muted fw-bold">${i+1}</td>
@@ -484,7 +489,7 @@
                             <td class="fw-semibold text-center">${qtyArr.join('<br>')}</td>
                             <td class="text-end">${price}</td>
                             <td class="text-end">${total}</td>
-                            <td class="fw-bold text-dark text-end">${parseFloat(s.total_net || 0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                            <td class="fw-bold text-dark text-end">${netDisplay}</td>
                             <td>${returnHtml || '-'}</td>
                         </tr>`;
 

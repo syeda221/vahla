@@ -78,6 +78,68 @@ class VoucherService
     }
 
     /**
+     * Reverse existing GL postings, replace voucher lines, and re-post cleanly.
+     */
+    public function updateAndRepostVoucher(VoucherMaster $voucher, array $data, array $lines): VoucherMaster
+    {
+        return DB::transaction(function () use ($voucher, $data, $lines) {
+            // 1. Reverse old journal entries and restore affected account balances
+            $this->journalService->reverseEntriesForSource($voucher);
+
+            // 2. Remove old detail lines
+            $voucher->details()->delete();
+
+            // 3. Update header fields while preserving voucher_no and created_by/created_at
+            $voucher->update([
+                'date' => $data['date'],
+                'status' => $data['status'] ?? VoucherMaster::STATUS_POSTED,
+                'party_type' => $data['party_type'] ?? $voucher->party_type,
+                'party_id' => $data['party_id'] ?? $voucher->party_id,
+                'remarks' => $data['remarks'] ?? null,
+                'tax_amount' => $data['tax_amount'] ?? 0,
+                'discount_amount' => $data['discount_amount'] ?? 0,
+                'net_amount' => $data['net_amount'] ?? 0,
+                'attachment' => $data['attachment'] ?? $voucher->attachment,
+            ]);
+
+            $totalDebit = 0;
+            $totalCredit = 0;
+
+            // 4. Recreate lines
+            foreach ($lines as $line) {
+                $debit = (float) ($line['debit'] ?? 0);
+                $credit = (float) ($line['credit'] ?? 0);
+
+                $totalDebit += $debit;
+                $totalCredit += $credit;
+
+                VoucherDetail::create([
+                    'voucher_master_id' => $voucher->id,
+                    'account_id' => $line['account_id'],
+                    'debit' => $debit,
+                    'credit' => $credit,
+                    'narration' => $line['narration'] ?? null,
+                ]);
+            }
+
+            // 5. Update total_amount & balance check
+            $voucher->total_amount = max($totalDebit, $totalCredit);
+            $voucher->save();
+
+            if ($voucher->status === VoucherMaster::STATUS_POSTED) {
+                if (abs($totalDebit - $totalCredit) > 0.05) {
+                    throw new \Exception("Voucher is not balanced! Debit: $totalDebit, Credit: $totalCredit");
+                }
+
+                $voucher = $voucher->fresh(['details', 'party']);
+                $this->postToJournal($voucher);
+            }
+
+            return $voucher;
+        });
+    }
+
+    /**
      * Post an existing draft voucher to the General Ledger.
      */
     public function postVoucher(VoucherMaster $voucher)

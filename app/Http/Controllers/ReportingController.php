@@ -1779,7 +1779,8 @@ class ReportingController extends Controller
                 $prices = $sale->items->pluck('price')->implode(','); // Unit Price
                 $totals = $sale->items->pluck('total')->implode(','); // Line Total
                 $isExchange = \Illuminate\Support\Str::startsWith($sale->reference ?? '', 'Exchange for');
-                $netAmount = (float)$sale->total_net;
+                $returnedAmount = $sale->returned_amount;
+                $netAmount = $sale->effective_net;
 
                 if ($isExchange) {
                     $collected = (float)$sale->cash - (float)$sale->change;
@@ -1809,6 +1810,8 @@ class ReportingController extends Controller
                     'qty_decimal' => $qty_decimals,
                     'total_pieces' => $total_pieces_arr,
                     'per_total' => $totals,
+                    'original_net' => (float)$sale->total_net,
+                    'returned_amount' => $returnedAmount,
                     'total_net' => $netAmount,
                     'created_at' => $sale->created_at ? $sale->created_at->format('Y-m-d h:i A') : '-',
                     'customer_name' => $sale->customer_relation ? $sale->customer_relation->customer_name : ($sale->walkin_name ?: 'Walk-in'),
@@ -1852,7 +1855,7 @@ class ReportingController extends Controller
                              })->implode(', ');
                              
                              $pQtys = $retItems->pluck('qty')->implode(', ');
-                             $pTotal = $retItems->sum('line_total');
+                             $pTotal = (float) ($ret->net_amount > 0 ? $ret->net_amount : $retItems->sum('line_total'));
                          } else {
                              $pNames = $ret->product ?? '-';
                              $pQtys = $ret->qty ?? 0;
@@ -2048,6 +2051,23 @@ class ReportingController extends Controller
     }
 
     /**
+     * Compare two formatted ledger rows chronologically for consolidated (All Customers / All Vendors) ledgers.
+     */
+    private function compareAllPartyLedgerRows(array $a, array $b): int
+    {
+        $cmp = strcmp((string) ($a['sort_date'] ?? ''), (string) ($b['sort_date'] ?? ''));
+        if ($cmp !== 0) {
+            return $cmp;
+        }
+        $aOpen = stripos((string) ($a['description'] ?? ''), 'Opening Balance') === 0 ? 0 : 1;
+        $bOpen = stripos((string) ($b['description'] ?? ''), 'Opening Balance') === 0 ? 0 : 1;
+        if ($aOpen !== $bOpen) {
+            return $aOpen <=> $bOpen;
+        }
+        return strcmp((string) ($a['invoice'] ?? ''), (string) ($b['invoice'] ?? ''));
+    }
+
+    /**
      * Build customer ledger dataset shared by summary/detailed JSON endpoints and PDF downloads.
      */
     private function buildCustomerLedgerPayload(Request $request, bool $includeItemDetails = false): array
@@ -2108,9 +2128,7 @@ class ReportingController extends Controller
                 );
             }
 
-            usort($allTransactions, function ($a, $b) {
-                return strcmp($a['sort_date'], $b['sort_date']);
-            });
+            usort($allTransactions, [$this, 'compareAllPartyLedgerRows']);
 
             $running = $totalOpening;
             $totalDebit = 0;
@@ -2731,9 +2749,7 @@ class ReportingController extends Controller
             }
 
             // Sort by date
-            usort($allTransactions, function ($a, $b) {
-                return strcmp($a['sort_date'], $b['sort_date']);
-            });
+            usort($allTransactions, [$this, 'compareAllPartyLedgerRows']);
 
             // Recalculate running balance across all
             $running = $totalOpening;

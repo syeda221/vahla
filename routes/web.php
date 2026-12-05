@@ -512,8 +512,12 @@ Route::middleware('auth')->group(function () {
     Route::get('/vouchers/create', [VoucherController::class, 'createUnified'])->middleware('permission:vouchers.create')->name('vouchers.create');
     Route::get('/vouchers/receive-payment', [VoucherController::class, 'receivePayment'])->middleware('permission:vouchers.receive_payment|vouchers.create|receipts.voucher.view|receipts.voucher.create')->name('vouchers.receive_payment');
     Route::post('/vouchers/receive-payment/store', [VoucherController::class, 'storeReceivePayment'])->middleware('permission:vouchers.receive_payment|vouchers.create|receipts.voucher.view|receipts.voucher.create')->name('vouchers.receive_payment.store');
+    Route::get('/vouchers/receive-payment/{id}/edit', [VoucherController::class, 'editReceivePayment'])->middleware('permission:vouchers.receive_payment|vouchers.edit|receipts.voucher.edit|all.vouchers.edit|vouchers.create')->name('vouchers.receive_payment.edit');
+    Route::match(['put', 'patch', 'post'], '/vouchers/receive-payment/{id}/update', [VoucherController::class, 'updateReceivePayment'])->middleware('permission:vouchers.receive_payment|vouchers.edit|receipts.voucher.edit|all.vouchers.edit|vouchers.create')->name('vouchers.receive_payment.update');
     Route::get('/vouchers/make-payment', [VoucherController::class, 'makePayment'])->middleware('permission:vouchers.make_payment|vouchers.create|payment.voucher.view|payment.voucher.create')->name('vouchers.make_payment');
     Route::post('/vouchers/make-payment/store', [VoucherController::class, 'storeMakePayment'])->middleware('permission:vouchers.make_payment|vouchers.create|payment.voucher.view|payment.voucher.create')->name('vouchers.make_payment.store');
+    Route::get('/vouchers/make-payment/{id}/edit', [VoucherController::class, 'editMakePayment'])->middleware('permission:vouchers.make_payment|vouchers.edit|payment.voucher.edit|all.vouchers.edit|vouchers.create')->name('vouchers.make_payment.edit');
+    Route::match(['put', 'patch', 'post'], '/vouchers/make-payment/{id}/update', [VoucherController::class, 'updateMakePayment'])->middleware('permission:vouchers.make_payment|vouchers.edit|payment.voucher.edit|all.vouchers.edit|vouchers.create')->name('vouchers.make_payment.update');
     
     // Cheque Management & Clearance (Inward / Outward / Alerts)
     Route::get('/cheques', [\App\Http\Controllers\ChequeController::class, 'index'])->middleware('permission:cheques.view|vouchers.create|vouchers.view')->name('cheques.index');

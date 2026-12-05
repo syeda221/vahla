@@ -268,10 +268,10 @@
                     <div class="row g-3 mb-4">
                         <div class="col-md-4">
                             <label class="form-label"><i class="fas fa-lock text-muted me-1"
-                                    style="font-size: 0.7rem;"></i>customer</label>
+                                    style="font-size: 0.7rem;"></i>Customer</label>
                             {{-- Read-Only customer Name --}}
                             <input type="text" class="form-control form-control-sm"
-                                value="{{ optional($sale->customer)->name ?? 'Unknown customer' }}" readonly
+                                value="{{ $sale->walkin_name ?: (optional($sale->customer_relation)->customer_name ?? 'Walking Customer') }}" readonly
                                 style="background-color: #e9ecef; border-color: #dee2e6;">
                             {{-- Hidden ID for Form Submission --}}
                             <input type="hidden" name="customer_id" value="{{ $sale->customer_id }}">
@@ -343,7 +343,7 @@
                                         <input type="hidden" name="color[]" value="{{ $item['color'] ?? '' }}">
                                         {{-- Hidden Discount to preserve refund math if needed --}}
                                         <input type="hidden" name="item_disc[]" class="item_disc"
-                                            value="{{ $item['discount'] ?? 0 }}">
+                                            value="0" data-disc-per-unit="{{ $item['discount_per_unit'] ?? 0 }}">
                                         <input type="hidden" name="unit[]" value="{{ $item['unit'] ?? 'pc' }}">
                                         <input type="hidden" name="size_mode[]" class="size-mode"
                                             value="{{ $item['size_mode'] ?? 'by_pieces' }}">
@@ -515,9 +515,9 @@
                         <div class="col-md-5">
                             <div class="summary-card shadow-sm border-0">
                                 <h6 class="mb-3 text-uppercase fw-bold text-muted"
-                                    style="font-size: 0.8rem; letter-spacing: 1px;">Refund Summary</h6>
+                                    style="font-size: 0.8rem; letter-spacing: 1px;">Refund & Invoice Summary</h6>
                                 <div class="summary-row">
-                                    <span class="text-muted">Subtotal</span>
+                                    <span class="text-muted">Return Subtotal</span>
                                     <input type="text" name="total_subtotal" id="billAmount"
                                         class="form-control form-control-sm w-50 text-end border-0 bg-transparent p-0"
                                         readonly value="0.00">
@@ -531,14 +531,50 @@
                                 <div class="summary-row align-items-center mt-2">
                                     <span class="text-dark fw-medium">Less: Extra Deductions</span>
                                     <input type="number" name="extra_discount" id="extraDiscount"
-                                        class="form-control form-control-sm w-50 text-end bg-white" value="0">
+                                        class="form-control form-control-sm w-50 text-end bg-white" value="0" min="0" step="0.01">
                                 </div>
                                 <hr class="my-3">
                                 <div class="summary-row total">
-                                    <span>NET REFUND AMOUNT</span>
+                                    <span>NET RETURN AMOUNT</span>
                                     <input type="text" name="net_amount" id="netAmount"
                                         class="form-control form-control-lg w-50 text-end border-0 bg-transparent p-0 fw-bold text-primary"
                                         readonly value="0.00">
+                                </div>
+
+                                {{-- Live Invoice Remaining Balance Breakdown --}}
+                                <div class="mt-3 p-3 rounded border bg-white" id="invoiceSummaryBox"
+                                    data-original-net="{{ $invoiceSummary['original_net'] ?? (float)$sale->total_net }}"
+                                    data-prev-returned="{{ $invoiceSummary['previously_returned'] ?? 0 }}"
+                                    data-already-paid="{{ $invoiceSummary['already_paid'] ?? $sale->net_paid }}">
+                                    <div class="text-uppercase fw-bold text-muted mb-2" style="font-size: 0.72rem; letter-spacing: 0.8px;">
+                                        <i class="fas fa-file-invoice-dollar me-1 text-primary"></i> Invoice Summary After Return
+                                    </div>
+                                    <div class="summary-row">
+                                        <span class="text-muted">Original Invoice Total</span>
+                                        <strong class="text-dark font-monospace">Rs. {{ number_format($invoiceSummary['original_net'] ?? (float)$sale->total_net, 2) }}</strong>
+                                    </div>
+                                    @if(($invoiceSummary['previously_returned'] ?? 0) > 0)
+                                    <div class="summary-row">
+                                        <span class="text-muted">Previously Returned</span>
+                                        <span class="text-danger font-monospace">-Rs. {{ number_format($invoiceSummary['previously_returned'], 2) }}</span>
+                                    </div>
+                                    @endif
+                                    <div class="summary-row">
+                                        <span class="text-muted">This Return Amount</span>
+                                        <span class="text-danger fw-bold font-monospace" id="summaryThisReturn">-Rs. 0.00</span>
+                                    </div>
+                                    <div class="summary-row border-top pt-2 mt-1">
+                                        <span class="fw-bold text-dark">Remaining Invoice Amount</span>
+                                        <strong class="text-primary font-monospace fs-6" id="summaryRemainingNet">Rs. {{ number_format($invoiceSummary['remaining_net_before'] ?? $sale->effective_net, 2) }}</strong>
+                                    </div>
+                                    <div class="summary-row">
+                                        <span class="text-muted">Paid on Invoice (Retained)</span>
+                                        <span class="text-success fw-semibold font-monospace" id="summaryNetPaid">Rs. {{ number_format($invoiceSummary['already_paid'] ?? $sale->net_paid, 2) }}</span>
+                                    </div>
+                                    <div class="summary-row" id="summaryRemainingDueRow">
+                                        <span class="fw-bold text-danger" id="summaryBalanceLabel">Remaining Due</span>
+                                        <strong class="text-danger font-monospace fs-6" id="summaryRemainingBalance">Rs. {{ number_format($invoiceSummary['current_due'] ?? $sale->due_amount, 2) }}</strong>
+                                    </div>
                                 </div>
 
                                 <!-- Payment Voucher Section -->
@@ -637,39 +673,56 @@
                 const sizeMode = $row.find('.size-mode').val();
                 const ppm2 = num($row.find('.pieces-per-m2').val());
                 const ppb = num($row.find('.pieces-per-box').val()) || 1;
+                const discPerUnit = num($row.find('.item_disc').attr('data-disc-per-unit'));
 
-                let total = 0;
+                let gross = 0;
 
                 if (sizeMode === 'by_size') {
-                    total = qty * ppm2 * price;
+                    gross = qty * ppm2 * price;
                 } else if (sizeMode === 'by_cartons' || sizeMode === 'by_carton') {
                     // Price is Per Box, qty is Total Pieces
-                    total = ppb > 0 ? (qty / ppb) * price : qty * price;
+                    gross = ppb > 0 ? (qty / ppb) * price : qty * price;
                 } else {
                     // Price is Per Piece
-                    total = qty * price;
+                    gross = qty * price;
                 }
 
-                $row.find('.row-total').val(total.toFixed(2));
+                const rowDisc = Math.min(gross, Math.max(0, qty * discPerUnit));
+                const rowNet = Math.max(0, gross - rowDisc);
+
+                $row.find('.item_disc').val(rowDisc.toFixed(2));
+                $row.find('.row-discount').val(rowDisc.toFixed(2));
+                $row.find('.row-total').val(rowNet.toFixed(2));
+                $row.find('.row-total').attr('data-gross', gross.toFixed(2));
+            }
+
+            function formatRs(amount) {
+                return 'Rs. ' + num(amount).toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2
+                });
             }
 
             function recalcSummary() {
                 let billAmount = 0;
+                let totalItemDisc = 0;
                 let totalQty = 0;
 
                 $('#returnItems tr').each(function() {
                     const qty = num($(this).find('.quantity').val());
-                    const rowTotal = num($(this).find('.row-total').val());
+                    const rowGross = num($(this).find('.row-total').attr('data-gross'));
+                    const rowDisc = num($(this).find('.item_disc').val());
 
-                    billAmount += rowTotal;
+                    billAmount += rowGross;
+                    totalItemDisc += rowDisc;
                     totalQty += qty;
                 });
 
-                const extraDiscount = num($('#extraDiscount').val()); // Deduction
-
-                const net = billAmount - extraDiscount;
+                const extraDiscount = Math.max(0, num($('#extraDiscount').val()));
+                const net = Math.max(0, (billAmount - totalItemDisc) - extraDiscount);
 
                 $('#billAmount').val(billAmount.toFixed(2));
+                $('#itemDiscount').val(totalItemDisc.toFixed(2));
                 $('#netAmount').val(net.toFixed(2));
 
                 if (net > 0) {
@@ -679,6 +732,49 @@
                 }
 
                 $('#totalPieces').text(totalQty);
+
+                // Update live Invoice Remaining Summary
+                const $box = $('#invoiceSummaryBox');
+                if ($box.length) {
+                    const origNet = num($box.attr('data-original-net'));
+                    const prevReturned = num($box.attr('data-prev-returned'));
+                    const alreadyPaid = num($box.attr('data-already-paid'));
+
+                    let refundNow = 0;
+                    $('.payment-amount').each(function() {
+                        refundNow += Math.max(0, num($(this).val()));
+                    });
+
+                    const totalReturnedAfter = prevReturned + net;
+                    const remainingNetAfter = Math.max(0, origNet - totalReturnedAfter);
+                    const netPaidAfter = Math.max(0, alreadyPaid - refundNow);
+
+                    $('#summaryThisReturn').text('-' + formatRs(net));
+                    $('#summaryRemainingNet').text(formatRs(remainingNetAfter));
+                    $('#summaryNetPaid').text(formatRs(netPaidAfter));
+
+                    if (netPaidAfter > remainingNetAfter + 0.005) {
+                        const creditAmt = netPaidAfter - remainingNetAfter;
+                        $('#summaryBalanceLabel')
+                            .text('Customer Credit / Overpaid')
+                            .removeClass('text-danger text-success')
+                            .addClass('text-info');
+                        $('#summaryRemainingBalance')
+                            .text(formatRs(creditAmt))
+                            .removeClass('text-danger text-success')
+                            .addClass('text-info');
+                    } else {
+                        const dueAmt = Math.max(0, remainingNetAfter - netPaidAfter);
+                        $('#summaryBalanceLabel')
+                            .text(dueAmt <= 0.005 ? 'Remaining Due (Settled)' : 'Remaining Due')
+                            .removeClass('text-info text-danger text-success')
+                            .addClass(dueAmt <= 0.005 ? 'text-success' : 'text-danger');
+                        $('#summaryRemainingBalance')
+                            .text(formatRs(dueAmt))
+                            .removeClass('text-info text-danger text-success')
+                            .addClass(dueAmt <= 0.005 ? 'text-success' : 'text-danger');
+                    }
+                }
 
                 // Update visual indicators
                 updatePartialReturnIndicator();
@@ -820,7 +916,7 @@
 
 
             // Events
-            $(document).on('input', '.quantity, .price, #extraDiscount', function() {
+            $(document).on('input', '.quantity, .price, #extraDiscount, .payment-amount', function() {
                 const $row = $(this).closest('tr');
 
                 // Validate max returnable quantity

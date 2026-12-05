@@ -510,9 +510,13 @@
                 </div>
                 <div>
                     <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
-                        <h1 class="mp-title">Make Payment / Pay Bills</h1>
-                        <span class="mp-badge-voucher">{{ $nextPvid }}</span>
-                        <span class="mp-badge-draft">Draft</span>
+                        <h1 class="mp-title">{{ !empty($isEdit) ? 'Edit Make Payment / Pay Bills' : 'Make Payment / Pay Bills' }}</h1>
+                        <span class="mp-badge-voucher">{{ !empty($isEdit) && $editVoucher ? $editVoucher->voucher_no : $nextPvid }}</span>
+                        @if (!empty($isEdit))
+                            <span class="mp-badge-draft" style="background:#dbeafe;color:#1e40af;border-color:#93c5fd;">Editing Mode</span>
+                        @else
+                            <span class="mp-badge-draft">Draft</span>
+                        @endif
                     </div>
                     <p class="text-muted mb-0 small">
                         Vendor bill settlement with specific multi-select, Equal & FIFO auto distribution.
@@ -523,14 +527,17 @@
                 <a href="{{ route('all_Payment_vochers') }}" class="btn btn-sm btn-outline-secondary px-3 py-2" style="border-radius: 8px;">
                     <i class="fa-solid fa-clock-rotate-left me-1"></i> Payments History
                 </a>
-                <a href="{{ route('vouchers.create') }}" class="btn btn-sm btn-outline-primary px-3 py-2" style="border-radius: 8px;">
+                <a href="{{ route('voucher.history') }}" class="btn btn-sm btn-outline-primary px-3 py-2" style="border-radius: 8px;">
                     <i class="fa-solid fa-sliders me-1"></i> All Vouchers
                 </a>
             </div>
         </div>
 
-        <form id="makePaymentForm" method="POST" action="{{ route('vouchers.make_payment.store') }}" enctype="multipart/form-data">
+        <form id="makePaymentForm" method="POST" action="{{ !empty($isEdit) && $editVoucher ? route('vouchers.make_payment.update', $editVoucher->id) : route('vouchers.make_payment.store') }}" enctype="multipart/form-data">
             @csrf
+            @if (!empty($isEdit))
+                @method('PUT')
+            @endif
             <input type="hidden" name="pvid" value="{{ $nextPvid }}">
 
             <!-- Primary Payment Details Section -->
@@ -573,7 +580,10 @@
                         <select name="paid_from_account_id" id="paidFromAccountId" class="form-select mp-select select2" required>
                             <option value="">-- Select Cash/Bank Account --</option>
                             @foreach ($accounts as $acc)
-                                <option value="{{ $acc->id }}" data-balance="{{ $acc->current_balance ?? 0 }}" data-title="{{ $acc->title }}">
+                                <option value="{{ $acc->id }}"
+                                        data-balance="{{ $acc->current_balance ?? 0 }}"
+                                        data-title="{{ $acc->title }}"
+                                        {{ (isset($editData['account_id']) && (int)$editData['account_id'] === (int)$acc->id) ? 'selected' : '' }}>
                                     {{ $acc->title }} ({{ $acc->account_code }}) - Bal: PKR {{ number_format($acc->current_balance ?? 0, 2) }}
                                 </option>
                             @endforeach
@@ -586,35 +596,43 @@
                     <!-- Payment Mode -->
                     <div class="col-md-2" id="paymentModeCol">
                         <label class="mp-label"><i class="fa-solid fa-wallet text-muted me-1"></i> Payment Mode <span class="req">*</span></label>
+                        @php $selMode = $editData['payment_mode'] ?? 'Cash'; @endphp
                         <select name="payment_mode" id="paymentMode" class="form-select mp-select" required>
-                            <option value="Cash" selected>Cash</option>
-                            <option value="Bank">Bank</option>
-                            <option value="Cheque">Cheque</option>
+                            <option value="Cash" {{ $selMode === 'Cash' ? 'selected' : '' }}>Cash</option>
+                            <option value="Bank" {{ $selMode === 'Bank' ? 'selected' : '' }}>Bank</option>
+                            <option value="Cheque" {{ $selMode === 'Cheque' ? 'selected' : '' }}>Cheque</option>
                         </select>
                     </div>
 
                     <!-- Payment Date -->
                     <div class="col-md-2" id="paymentDateCol">
                         <label class="mp-label"><i class="fa-regular fa-calendar text-muted me-1"></i> Payment Date <span class="req">*</span></label>
-                        <input type="date" name="payment_date" id="paymentDate" class="form-control mp-input" value="{{ date('Y-m-d') }}" required>
+                        <input type="date" name="payment_date" id="paymentDate" class="form-control mp-input" value="{{ $editData['payment_date'] ?? date('Y-m-d') }}" required>
                     </div>
 
                     <!-- Reference / Voucher No -->
                     <div class="col-md-4" id="referenceNoCol">
                         <label class="mp-label" id="lblReferenceNo"><i class="fa-solid fa-receipt text-muted me-1"></i> Reference / Voucher #</label>
-                        <input type="text" name="reference_no" id="referenceNo" class="form-control mp-input" placeholder="e.g. TXN-0012 / Voucher # / Slip #">
+                        <input type="text" name="reference_no" id="referenceNo" class="form-control mp-input" value="{{ $editData['reference_no'] ?? '' }}" placeholder="e.g. TXN-0012 / Voucher # / Slip #">
                     </div>
 
                     <!-- Remarks / Narration -->
                     <div class="col-md-5" id="remarksCol">
                         <label class="mp-label"><i class="fa-regular fa-comment-dots text-muted me-1"></i> Remarks / Narration</label>
-                        <input type="text" name="remarks" id="remarks" class="form-control mp-input" placeholder="e.g. Paid vendor bill dues">
+                        <input type="text" name="remarks" id="remarks" class="form-control mp-input" value="{{ $editData['remarks'] ?? '' }}" placeholder="e.g. Paid vendor bill dues">
                     </div>
 
                     <!-- Attachment / Slip -->
                     <div class="col-md-3" id="attachmentCol">
                         <label class="mp-label"><i class="fa-solid fa-paperclip text-muted me-1"></i> Attachment (Slip / PDF)</label>
                         <input type="file" name="attachment" id="attachment" class="form-control mp-input mp-file-input" accept="image/*,.pdf,.doc,.docx">
+                        @if (!empty($editData['attachment']))
+                            <small class="d-block mt-1">
+                                <a href="{{ asset('uploads/attachments/' . $editData['attachment']) }}" target="_blank" class="text-primary fw-semibold">
+                                    <i class="fa-solid fa-paperclip me-1"></i> View Existing Attachment
+                                </a>
+                            </small>
+                        @endif
                     </div>
                 </div>
 
@@ -625,28 +643,31 @@
                             <i class="fa-solid fa-money-check-dollar text-primary"></i>
                             <strong class="text-primary small text-uppercase">Cheque Details & Auto-Deduction Settings</strong>
                         </div>
-                        <span class="badge bg-primary text-white rounded-pill px-3 py-1 small">Cheque Mode Active</span>
+                        <span class="badge bg-primary text-white rounded-pill px-3 py-1 small">
+                            {{ !empty($editData['cheque_status']) ? ('Status: ' . ucfirst($editData['cheque_status'])) : 'Cheque Mode Active' }}
+                        </span>
                     </div>
                     <div class="col-md-3">
                         <label class="mp-label">Cheque # <span class="req">*</span></label>
-                        <input type="text" name="cheque_no" id="chequeNo" class="form-control mp-input" placeholder="e.g. CHQ-882194">
+                        <input type="text" name="cheque_no" id="chequeNo" class="form-control mp-input" value="{{ $editData['cheque_no'] ?? '' }}" placeholder="e.g. CHQ-882194">
                     </div>
                     <div class="col-md-3">
                         <label class="mp-label">Cheque Due Date (Maturity) <span class="req">*</span></label>
-                        <input type="date" name="cheque_date" id="chequeDate" class="form-control mp-input" value="{{ date('Y-m-d') }}">
+                        <input type="date" name="cheque_date" id="chequeDate" class="form-control mp-input" value="{{ $editData['cheque_date'] ?? date('Y-m-d') }}">
                     </div>
                     <div class="col-md-3">
                         <label class="mp-label">Issuing Bank Name</label>
-                        <input type="text" name="cheque_bank" id="chequeBank" class="form-control mp-input" placeholder="e.g. HBL / Meezan Bank">
+                        <input type="text" name="cheque_bank" id="chequeBank" class="form-control mp-input" value="{{ $editData['cheque_bank'] ?? '' }}" placeholder="e.g. HBL / Meezan Bank">
                     </div>
                     <div class="col-md-3">
                         <label class="mp-label">Low Balance Alert Days</label>
+                        @php $selAlert = (int)($editData['alert_days_before'] ?? 5); @endphp
                         <select name="alert_days_before" id="alertDaysBefore" class="form-select mp-select">
-                            <option value="3">3 Days Before Due Date</option>
-                            <option value="5" selected>5 Days Before Due Date</option>
-                            <option value="7">7 Days Before Due Date</option>
-                            <option value="10">10 Days Before Due Date</option>
-                            <option value="15">15 Days Before Due Date</option>
+                            <option value="3" {{ $selAlert === 3 ? 'selected' : '' }}>3 Days Before Due Date</option>
+                            <option value="5" {{ $selAlert === 5 ? 'selected' : '' }}>5 Days Before Due Date</option>
+                            <option value="7" {{ $selAlert === 7 ? 'selected' : '' }}>7 Days Before Due Date</option>
+                            <option value="10" {{ $selAlert === 10 ? 'selected' : '' }}>10 Days Before Due Date</option>
+                            <option value="15" {{ $selAlert === 15 ? 'selected' : '' }}>15 Days Before Due Date</option>
                         </select>
                     </div>
                     <div class="col-12 mt-1">
@@ -671,6 +692,7 @@
                                 <span class="input-group-text mp-addon-primary">PKR</span>
                                 <input type="number" step="0.01" min="0" name="total_amount" id="totalAmount" 
                                        class="form-control mp-input mp-input-amount text-end" 
+                                       value="{{ isset($editData) ? number_format((float)$editData['cash_amount'], 2, '.', '') : '' }}"
                                        placeholder="0.00" required autocomplete="off">
                             </div>
                             <small class="mp-sub-hint d-block mt-1">Actual money paid from cash/bank</small>
@@ -685,7 +707,7 @@
                                 <span class="input-group-text mp-addon-warning">PKR</span>
                                 <input type="number" step="0.01" min="0" name="tax_amount" id="taxAmount" 
                                        class="form-control mp-input mp-input-amount text-end" 
-                                       placeholder="0.00" autocomplete="off" value="0.00">
+                                       placeholder="0.00" autocomplete="off" value="{{ isset($editData) ? number_format((float)$editData['tax_amount'], 2, '.', '') : '0.00' }}">
                             </div>
                             <small class="mp-sub-hint d-block mt-1">Tax withheld from vendor</small>
                         </div>
@@ -699,7 +721,7 @@
                                 <span class="input-group-text mp-addon-success">PKR</span>
                                 <input type="number" step="0.01" min="0" name="discount_amount" id="discountAmount" 
                                        class="form-control mp-input mp-input-amount text-end" 
-                                       placeholder="0.00" autocomplete="off" value="0.00">
+                                       placeholder="0.00" autocomplete="off" value="{{ isset($editData) ? number_format((float)$editData['discount_amount'], 2, '.', '') : '0.00' }}">
                             </div>
                             <small class="mp-sub-hint d-block mt-1">Discount on bill settlement</small>
                         </div>
@@ -846,10 +868,10 @@
                 </div>
                 <div class="d-flex gap-2">
                     <button type="submit" name="action" value="save" class="btn btn-outline-primary px-4 py-2 fw-bold" id="btnSubmitSave" style="border-radius: 8px;">
-                        <i class="fa-solid fa-floppy-disk me-1"></i> Save Payment
+                        <i class="fa-solid fa-floppy-disk me-1"></i> {{ !empty($isEdit) ? 'Update Payment' : 'Save Payment' }}
                     </button>
                     <button type="submit" name="action" value="save_and_print" class="btn btn-primary px-4 py-2 text-white fw-bold shadow-sm" id="btnSubmitPrint" style="border-radius: 8px; background: #4f46e5;">
-                        <i class="fa-solid fa-print me-1"></i> Save & Print Voucher
+                        <i class="fa-solid fa-print me-1"></i> {{ !empty($isEdit) ? 'Update & Print Voucher' : 'Save & Print Voucher' }}
                     </button>
                 </div>
             </div>
@@ -865,6 +887,10 @@ $(document).ready(function() {
     if ($.fn.select2) {
         $('.select2').select2({ width: '100%' });
     }
+
+    const isEditMode = @json(!empty($isEdit));
+    const editVoucherId = @json($editVoucher->id ?? null);
+    let pendingEditAllocations = @json(!empty($isEdit) ? ($editAllocations ?? (object)[]) : null);
 
     let currentBills = [];
     let distributionMode = 'equal'; // 'equal' or 'fifo'
@@ -919,14 +945,11 @@ $(document).ready(function() {
         }
     }
 
-    $(document).on('change', '#paymentMode', function() {
-        handlePaymentModeChange();
-
-    $(document).on('change', '#paidFromAccountId', function() {
-        let opt = $(this).find(':selected');
+    function updatePaidFromAccountBalanceDisplay() {
+        let opt = $('#paidFromAccountId').find(':selected');
         let bal = opt.data('balance');
         let title = opt.data('title');
-        if (bal !== undefined && $(this).val()) {
+        if (bal !== undefined && $('#paidFromAccountId').val()) {
             $('#accountBalanceSpan').text('PKR ' + parseFloat(bal).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}));
             $('#accountBalanceDisplay').show();
             if ($('#paymentMode').val() === 'Cheque' && title && !$('#chequeBank').val()) {
@@ -935,28 +958,56 @@ $(document).ready(function() {
         } else {
             $('#accountBalanceDisplay').hide();
         }
+    }
+
+    $(document).on('change', '#paymentMode', function() {
+        handlePaymentModeChange();
+        updatePaidFromAccountBalanceDisplay();
     });
-    $('#paidFromAccountId').trigger('change');
+
+    $(document).on('change', '#paidFromAccountId', function() {
+        updatePaidFromAccountBalanceDisplay();
     });
 
     // Run on load
     handlePaymentModeChange();
+    updatePaidFromAccountBalanceDisplay();
 
-    $(document).on('change', '#paidFromAccountId', function() {
-        let opt = $(this).find(':selected');
-        let bal = opt.data('balance');
-        let title = opt.data('title');
-        if (bal !== undefined && $(this).val()) {
-            $('#accountBalanceSpan').text('PKR ' + parseFloat(bal).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}));
-            $('#accountBalanceDisplay').show();
-            if ($('#paymentMode').val() === 'Cheque' && title && !$('#chequeBank').val()) {
-                $('#chequeBank').val(title);
-            }
-        } else {
-            $('#accountBalanceDisplay').hide();
+    function applyPendingEditAllocations(allocMap) {
+        let keys = allocMap ? Object.keys(allocMap) : [];
+        if (keys.length === 0) {
+            recalcSummary();
+            return;
         }
-    });
-    $('#paidFromAccountId').trigger('change');
+
+        $('.bill-row').each(function() {
+            let row = $(this);
+            let rowId = String(row.data('id'));
+            let due = parseFloat(row.data('due')) || 0;
+            let allocInput = row.find('.alloc-input');
+            let chk = row.find('.row-chk');
+
+            if (Object.prototype.hasOwnProperty.call(allocMap, rowId) && parseFloat(allocMap[rowId]) > 0) {
+                let amt = Math.min(due, parseFloat(allocMap[rowId]));
+                chk.prop('checked', true);
+                row.removeClass('row-disabled').addClass('row-allocated');
+                allocInput.prop('disabled', false).val(amt.toFixed(2));
+                let rem = Math.max(0, due - amt);
+                row.find('.bill-rem-cell').text(rem.toLocaleString('en-US', { minimumFractionDigits: 2 }));
+            } else {
+                chk.prop('checked', false);
+                row.addClass('row-disabled').removeClass('row-allocated');
+                allocInput.val('0.00').prop('disabled', true);
+                row.find('.bill-rem-cell').text(due.toLocaleString('en-US', { minimumFractionDigits: 2 }));
+            }
+        });
+
+        let allCount = $('.row-chk').length;
+        let checkedCount = $('.row-chk:checked').length;
+        $('#checkAllBills').prop('checked', allCount > 0 && allCount === checkedCount);
+        updateSelectedBadge();
+        recalcSummary();
+    }
 
     function handleVendorChange() {
         let vendorId = $('#vendorId').val();
@@ -1000,24 +1051,36 @@ $(document).ready(function() {
         `);
 
         let url = "{{ url('/vouchers/vendor-unpaid-bills') }}/" + vendorId;
+        let reqData = (isEditMode && editVoucherId) ? { exclude_voucher_id: editVoucherId } : {};
         $.ajax({
             url: url,
             method: 'GET',
+            data: reqData,
             dataType: 'json',
             success: function(res) {
+                if (res.vendor_balance !== undefined) {
+                    let liveBal = parseFloat(res.vendor_balance) || 0;
+                    $('#lblVendorBal').text('PKR ' + liveBal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+                }
                 if (res.success && res.bills && res.bills.length > 0) {
                     currentBills = res.bills;
                     renderBillsTable(currentBills);
                     $('#billsTableFoot').removeClass('d-none');
                     updateSelectedBadge();
-                    
-                    let enteredAmount = parseFloat($('#totalAmount').val()) || 0;
-                    if (enteredAmount > 0) {
-                        applyCurrentDistribution();
+
+                    if (pendingEditAllocations !== null) {
+                        applyPendingEditAllocations(pendingEditAllocations);
+                        pendingEditAllocations = null;
                     } else {
-                        recalcSummary();
+                        let enteredAmount = parseFloat($('#totalAmount').val()) || 0;
+                        if (enteredAmount > 0) {
+                            applyCurrentDistribution();
+                        } else {
+                            recalcSummary();
+                        }
                     }
                 } else {
+                    pendingEditAllocations = null;
                     currentBills = [];
                     $('#badgeSelectedCount').text('0 / 0 Selected');
                     renderEmptyBills('No outstanding unpaid purchase bills found for this vendor.');
@@ -1461,23 +1524,25 @@ $(document).ready(function() {
         if (discAmt > 0) confirmDesc += ` | Discount: PKR ${discAmt.toLocaleString('en-US', {minimumFractionDigits: 2})}`;
         confirmDesc += ` (Total Settlement: PKR ${totalSettlement.toLocaleString('en-US', {minimumFractionDigits: 2})}) to ${vendorName}?`;
 
+        let submitUrl = $('#makePaymentForm').attr('action');
+
         window.showConfirmPopup({
-            title: 'Pay & Settle Bills?',
+            title: isEditMode ? 'Update Payment Voucher?' : 'Pay & Settle Bills?',
             text: confirmDesc,
-            confirmBtnText: '<i class="fa-solid fa-check-circle me-1"></i> Yes, Post Payment'
+            confirmBtnText: isEditMode ? '<i class="fa-solid fa-check-circle me-1"></i> Yes, Update Payment' : '<i class="fa-solid fa-check-circle me-1"></i> Yes, Post Payment'
         }, function() {
             let $submitBtns = $('#btnSubmitSave, #btnSubmitPrint');
             $submitBtns.prop('disabled', true);
 
             Swal.fire({
-                title: 'Posting Payment...',
+                title: isEditMode ? 'Updating Payment...' : 'Posting Payment...',
                 text: 'Settling purchase bills and updating vendor ledger.',
                 allowOutsideClick: false,
                 didOpen: () => { Swal.showLoading(); }
             });
 
             $.ajax({
-                url: "{{ route('vouchers.make_payment.store') }}",
+                url: submitUrl,
                 type: "POST",
                 data: formData,
                 processData: false,

@@ -78,7 +78,8 @@
             }
         }
 
-        if ($sale->returns && $sale->returns->count() > 0) {
+        $isFullReturnBadge = ($sale->sale_status === 'returned' || ($sale->return_status ?? 'none') === 'full');
+        if (!$isFullReturnBadge && (($sale->return_status ?? 'none') === 'partial' || ($sale->returns && $sale->returns->count() > 0))) {
             $statusBadge .= '<br><small class="badge badge-danger border border-danger mt-1"><i class="fas fa-undo-alt me-1"></i> Partial Return</small>';
         }
 
@@ -240,6 +241,18 @@
                 <span class="text-muted">Rs. 0.00</span>
             @endif
         </td>
+        @php
+            $saleOrigNet = (float) $sale->total_net;
+            $saleReturned = $sale->returned_amount;
+            $saleNet = $sale->effective_net;
+            $advAdjusted = (float) ($sale->advance_adjusted ?? 0);
+            $saleGrossPaid = $sale->gross_paid;
+            $saleRefunded = $sale->refunded_amount;
+            $salePaid = $sale->net_paid;
+            $saleDue = $sale->due_amount;
+            $saleCredit = $sale->return_credit;
+        @endphp
+
         <td class="text-end text-dark fw-bold font-monospace">
             @if (isset($isExchange) && $isExchange)
                 @if ($collected > 0)
@@ -250,29 +263,30 @@
                     Rs. 0.00
                 @endif
                 <br><span class="badge badge-info text-white border border-info px-1 py-0 mt-1" style="font-size: 10px;"><i class="fas fa-exchange-alt me-1"></i>Exchange</span>
+            @elseif ($saleReturned > 0.001)
+                <div>
+                    <small class="text-muted text-decoration-line-through">Rs. {{ number_format($saleOrigNet, 2) }}</small>
+                </div>
+                <div class="text-primary fw-bold">
+                    Rs. {{ number_format($saleNet, 2) }}
+                </div>
+                <small class="text-danger">(-{{ number_format($saleReturned, 2) }})</small>
             @else
-                Rs. {{ number_format($sale->total_net, 2) }}
+                Rs. {{ number_format($saleOrigNet, 2) }}
             @endif
         </td>
-
-        @php
-            $saleNet = (float) $sale->total_net;
-            $advAdjusted = (float) ($sale->advance_adjusted ?? 0);
-            $salePaid = max(0, (float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0) + $advAdjusted);
-            $saleChange = (float) ($sale->change ?? 0);
-            if ($saleChange > 0 && ((float) ($sale->cash ?? 0) + (float) ($sale->card ?? 0)) > 0) {
-                $salePaid = max(0, $salePaid - $saleChange);
-            }
-            $salePaid = min($saleNet, $salePaid);
-            $saleDue = max(0, $saleNet - $salePaid);
-        @endphp
 
         {{-- Paid Column --}}
         <td class="text-end font-monospace">
             @if ($sale->sale_type === 'quotation')
                 <span class="text-muted">-</span>
-            @elseif ($salePaid > 0.001)
+            @elseif ($salePaid > 0.001 || $saleRefunded > 0.001)
                 <span class="text-success fw-bold">Rs. {{ number_format($salePaid, 2) }}</span>
+                @if ($saleRefunded > 0.001)
+                    <div class="text-muted small" style="font-size: 10px;">
+                        Orig: {{ number_format($saleGrossPaid, 0) }} | <span class="text-danger">Ref: -{{ number_format($saleRefunded, 0) }}</span>
+                    </div>
+                @endif
                 @if ($advAdjusted > 0.001)
                     <br><span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle rounded-pill px-1 py-0" style="font-size: 10px;" title="{{ $sale->advance_settlement_note ?? 'Settled from Customer Advance' }}">
                         <i class="fas fa-coins me-1 text-warning"></i>Adv: Rs. {{ number_format($advAdjusted, 0) }}
@@ -287,6 +301,15 @@
         <td class="text-end font-monospace">
             @if ($sale->sale_type === 'quotation')
                 <span class="text-muted">-</span>
+            @elseif ($saleCredit > 0.001)
+                <span class="badge bg-info-subtle text-info border border-info-subtle rounded-pill px-2 py-1 mb-1" style="font-size: 10px;">
+                    <i class="fas fa-wallet me-1"></i>Credit
+                </span>
+                <div class="text-info fw-bold" style="font-size: 11px;">Rs. {{ number_format($saleCredit, 2) }}</div>
+            @elseif ($isFullReturnBadge && $saleDue <= 0.001)
+                <span class="badge bg-danger-subtle text-danger border border-danger-subtle rounded-pill px-2 py-1">
+                    <i class="fas fa-undo-alt me-1"></i>Returned
+                </span>
             @elseif ($saleDue <= 0.001 && $saleNet > 0)
                 <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-2 py-1">
                     <i class="fas fa-check-circle me-1"></i>Paid

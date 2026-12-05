@@ -19,13 +19,17 @@ class SaleReturnController extends Controller
 {
     public function showReturnForm($id)
     {
-        $sale = Sale::with(['customer_relation', 'items.product.brand'])->findOrFail($id);
+        $sale = Sale::with(['customer_relation', 'items.product.brand', 'returns.items'])->findOrFail($id);
         $accounts = Account::whereHas('head', function($q) {
             $q->whereIn('name', ['Cash', 'Bank']);
         })->where('status', 1)->orderBy('title')->get();
         
         // Calculate already returned quantities
         $pastReturns = SaleReturn::where('sale_id', $id)
+            ->where(function ($q) {
+                $q->whereIn('status', ['posted', 'approved', 'completed', 'returned'])
+                  ->orWhereNull('status');
+            })
             ->with('items')
             ->get();
         
@@ -96,6 +100,7 @@ class SaleReturnController extends Controller
                     ? $item->price_per_piece 
                     : ($item->price ?? $item->per_price ?? 0);
                 $item->discount = $item->discount_amount ?? $item->discount ?? $item->per_discount ?? 0;
+                $item->discount_per_unit = ($item->original_qty > 0 && $item->discount > 0) ? round((float)$item->discount / (float)$item->original_qty, 4) : 0;
                 return;
             }
             
@@ -229,7 +234,7 @@ class SaleReturnController extends Controller
             }
             
             // Quantity calculations
-            $item->qty = $item->total_pieces ?? $item->qty ?? 0;
+            $item->qty = ($item->total_pieces > 0) ? $item->total_pieces : ($item->qty ?? 0);
             $item->original_qty = $item->qty;
             $item->returned_qty = $alreadyReturned;
             $item->max_returnable = max(0, $item->qty - $alreadyReturned);
@@ -262,9 +267,20 @@ class SaleReturnController extends Controller
                 ? $item->price_per_piece 
                 : ($item->price ?? $item->per_price ?? 0);
             $item->discount = $item->discount_amount ?? $item->discount ?? $item->per_discount ?? 0;
+            $item->discount_per_unit = ($item->original_qty > 0 && $item->discount > 0) ? round((float)$item->discount / (float)$item->original_qty, 4) : 0;
         });
+
+        $invoiceSummary = [
+            'original_net' => (float) $sale->total_net,
+            'previously_returned' => (float) $pastReturns->sum('net_amount'),
+            'remaining_net_before' => $sale->effective_net,
+            'already_paid' => $sale->net_paid,
+            'previously_refunded' => $sale->refunded_amount,
+            'current_due' => $sale->due_amount,
+            'is_walkin' => $sale->is_walkin,
+        ];
         
-        return view('admin_panel.sale.sale_return.create', compact('sale', 'accounts', 'returnedQtyMap'));
+        return view('admin_panel.sale.sale_return.create', compact('sale', 'accounts', 'returnedQtyMap', 'invoiceSummary'));
     }
 
     /**
@@ -369,7 +385,9 @@ class SaleReturnController extends Controller
                 if ($isSet) {
                     $set = \App\Models\ProductSet::with('items.product')->find($setId);
                     $setName = $set ? $set->name : 'Product Set';
-                    $lineTotal = round(($qty * $price) - $itemDisc, 2);
+                    $lineGross = round($qty * $price, 2);
+                    $effectiveDisc = min($lineGross, max(0, $itemDisc));
+                    $lineTotal = round($lineGross - $effectiveDisc, 2);
 
                     SaleReturnItem::create([
                         'sale_return_id' => $return->id,
@@ -382,7 +400,7 @@ class SaleReturnController extends Controller
                         'boxes' => $qty,
                         'loose_pieces' => 0,
                         'price' => $price,
-                        'item_discount' => $itemDisc,
+                        'item_discount' => $effectiveDisc,
                         'unit' => 'Set',
                         'line_total' => $lineTotal,
                     ]);
@@ -450,8 +468,8 @@ class SaleReturnController extends Controller
                         }
                     }
 
-                    $subtotal += $lineTotal;
-                    $totalItemDiscount += $itemDisc;
+                    $subtotal += $lineGross;
+                    $totalItemDiscount += $effectiveDisc;
                     continue;
                 }
 
@@ -525,58 +543,57 @@ class SaleReturnController extends Controller
                 $itemDisplayUnit = 'pc';
 
                 if ($isWeightMode) {
+                    $lineGross = round($inputQty * $price, 2);
                     if ($isPcsUnit) {
                         $stockQty = $inputQty * $ppb;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = 'pcs';
                         $boxes = 0;
                         $loosePieces = 0;
                     } elseif ($saleUnit === 'in' || $saleUnit === 'inch' || $saleUnit === 'inches') {
                         $stockQty = $inputQty / 12;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = 'in';
                         $boxes = 0;
                         $loosePieces = 0;
                     } elseif ($saleUnit === 'gm' || $saleUnit === 'mm') {
                         $stockQty = $inputQty / 1000;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = ($sizeMode === 'by_meter') ? 'mm' : 'gm';
                         $boxes = 0;
                         $loosePieces = 0;
                     } else {
                         $stockQty = $inputQty;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = ($sizeMode === 'by_meter') ? 'mtr' : (($sizeMode === 'by_feet') ? 'ft' : 'kg');
                         $boxes = 0;
                         $loosePieces = 0;
                     }
                 } elseif ($sizeMode === 'by_size') {
                     $stockQty = $inputQty;
-                    $lineTotal = round(($ppm2 * $inputQty * $price) - $itemDisc, 2);
+                    $lineGross = round($ppm2 * $inputQty * $price, 2);
                     $itemDisplayUnit = $saleUnit ?: 'pc';
                     $boxes = floor($inputQty / ($ppb > 0 ? $ppb : 1));
                     $loosePieces = fmod((float)$inputQty, (float)($ppb > 0 ? $ppb : 1));
                 } elseif ($sizeMode === 'by_cartons' || $sizeMode === 'by_carton') {
+                    $lineGross = round($inputQty * $price, 2);
                     if ($saleUnit === 'pcs' || $saleUnit === 'pc') {
                         $stockQty = $inputQty;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = 'pcs';
                         $boxes = floor($inputQty / ($ppb > 0 ? $ppb : 1));
                         $loosePieces = fmod((float)$inputQty, (float)($ppb > 0 ? $ppb : 1));
                     } else {
                         $stockQty = $inputQty * $ppb;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = 'ctn';
                         $boxes = floor($inputQty);
                         $loosePieces = fmod((float)$inputQty, 1) * $ppb;
                     }
                 } else {
                     $stockQty = $inputQty;
-                    $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
+                    $lineGross = round($inputQty * $price, 2);
                     $itemDisplayUnit = $saleUnit ?: 'pc';
                     $boxes = floor($inputQty / ($ppb > 0 ? $ppb : 1));
                     $loosePieces = fmod((float)$inputQty, (float)($ppb > 0 ? $ppb : 1));
                 }
+
+                $effectiveDisc = min($lineGross, max(0, $itemDisc));
+                $lineTotal = round($lineGross - $effectiveDisc, 2);
 
                 // Create Return Item
                 SaleReturnItem::create([
@@ -588,7 +605,7 @@ class SaleReturnController extends Controller
                     'boxes' => $boxes + ($ppb > 0 ? ($loosePieces / $ppb) : 0),
                     'loose_pieces' => $loosePieces,
                     'price' => $price,
-                    'item_discount' => $itemDisc,
+                    'item_discount' => $effectiveDisc,
                     'unit' => $itemDisplayUnit,
                     'line_total' => $lineTotal,
                 ]);
@@ -635,8 +652,8 @@ class SaleReturnController extends Controller
                     'updated_at' => $now,
                 ];
 
-                $subtotal += $lineTotal;
-                $totalItemDiscount += $itemDisc;
+                $subtotal += $lineGross;
+                $totalItemDiscount += $effectiveDisc;
             }
 
             // Bulk Insert Stock Movements
@@ -644,7 +661,8 @@ class SaleReturnController extends Controller
                 DB::table('stock_movements')->insert($movements);
             }
 
-            $netAmount = ($subtotal - $totalItemDiscount) - ($request->extra_discount ?? 0);
+            $extraDiscount = max(0, (float) ($request->extra_discount ?? 0));
+            $netAmount = max(0, round(($subtotal - $totalItemDiscount) - $extraDiscount, 2));
 
             // Handle Refund Payment (Payment Voucher)
             $totalPaid = 0;
@@ -655,7 +673,7 @@ class SaleReturnController extends Controller
                     $tempTotalPaid += (float)$pAmt;
                 }
                 
-                if ($tempTotalPaid > $netAmount) {
+                if ($tempTotalPaid > $netAmount + 0.01) {
                     throw new \Exception("Refund amount cannot exceed the Net Return Amount of " . number_format($netAmount, 2));
                 }
 
@@ -701,21 +719,15 @@ class SaleReturnController extends Controller
             $return->update([
                 'bill_amount' => $subtotal,
                 'item_discount' => $totalItemDiscount,
+                'extra_discount' => $extraDiscount,
                 'net_amount' => $netAmount,
                 'paid' => $totalPaid,
-                'balance' => $netAmount - $totalPaid,
+                'balance' => max(0, round($netAmount - $totalPaid, 2)),
             ]);
 
-            // Update Sale Status (only if it is a full return)
+            // Sync returned summary columns and status on parent Sale
             if ($sale) {
-                $totalSold = $sale->items->sum('total_pieces');
-                $totalReturned = SaleReturnItem::join('sale_returns', 'sale_returns.id', '=', 'sale_return_items.sale_return_id')
-                    ->where('sale_returns.sale_id', $sale->id)
-                    ->sum('sale_return_items.qty');
-                
-                if ($totalReturned >= $totalSold) {
-                    $sale->update(['sale_status' => 'returned']);
-                }
+                $sale->syncReturnSummary();
             }
 
             // Create Journal Voucher (Credit Note)
@@ -724,13 +736,19 @@ class SaleReturnController extends Controller
                 $transactionService->createSaleReturnVoucher($return);
             }
 
-            // Update Customer Ledger (if exists)
-            // Sale Return increases customer balance (they owe less or we owe them)
-            $balanceChange = $netAmount - $totalPaid;
+            // Sync legacy CustomerLedger & Customer.previous_balance for non-walkin customers
+            if ($sale && $sale->customer_id) {
+                $this->syncCustomerLedgerForReturn($return, $netAmount - $totalPaid, $sale);
+            }
 
             DB::commit();
 
-            return redirect()->route('sale.return.index')->with('success', 'Sale return processed successfully.');
+            $successMsg = "Sale return #{$nextInvoice} processed successfully (Rs. " . number_format($netAmount, 2) . ").";
+            if ($sale) {
+                $successMsg .= " Remaining invoice net: Rs. " . number_format($sale->effective_net, 2) . ", Remaining due: Rs. " . number_format($sale->due_amount, 2) . ".";
+            }
+
+            return redirect()->route('sale.return.index')->with('success', $successMsg);
 
         } catch (\Exception $e) {
             DB::rollBack();
@@ -743,23 +761,18 @@ class SaleReturnController extends Controller
      */
     public function saleReturnIndex()
     {
-        $returns = SaleReturn::with(['customer', 'sale'])->latest()->get();
+        $returns = SaleReturn::with(['customer', 'sale.returns'])->latest()->get();
         
         // Calculate updated financial details
         $returns->each(function ($return) {
             if ($return->sale) {
                 $sale = $return->sale;
                 
-                $return->original_net_amount = $sale->total_net;
-                
-                $totalReturned = SaleReturn::where('sale_id', $sale->id)
-                    ->sum('net_amount');
-                
-                $return->new_net_amount = max(0, $sale->total_net - $totalReturned);
-                $return->total_returned = $totalReturned;
-
-                $originalDue = max(0, (float)$sale->total_net - ((float)$sale->cash + (float)$sale->card));
-                $return->new_due_amount = max(0, $originalDue - $totalReturned);
+                $return->original_net_amount = (float) $sale->total_net;
+                $return->total_returned = $sale->returned_amount;
+                $return->new_net_amount = $sale->effective_net;
+                $return->new_due_amount = $sale->due_amount;
+                $return->return_credit = $sale->return_credit;
             }
         });
 
@@ -864,7 +877,9 @@ class SaleReturnController extends Controller
                 if ($isSet) {
                     $set = \App\Models\ProductSet::with('items.product')->find($setId);
                     $setName = $set ? $set->name : 'Product Set';
-                    $lineTotal = round(($qty * $price) - $itemDisc, 2);
+                    $lineGross = round($qty * $price, 2);
+                    $effectiveDisc = min($lineGross, max(0, $itemDisc));
+                    $lineTotal = round($lineGross - $effectiveDisc, 2);
 
                     SaleReturnItem::create([
                         'sale_return_id' => $return->id,
@@ -877,7 +892,7 @@ class SaleReturnController extends Controller
                         'boxes' => $qty,
                         'loose_pieces' => 0,
                         'price' => $price,
-                        'item_discount' => $itemDisc,
+                        'item_discount' => $effectiveDisc,
                         'unit' => 'Set',
                         'line_total' => $lineTotal,
                     ]);
@@ -945,8 +960,8 @@ class SaleReturnController extends Controller
                         }
                     }
 
-                    $subtotal += $lineTotal;
-                    $totalItemDiscount += $itemDisc;
+                    $subtotal += $lineGross;
+                    $totalItemDiscount += $effectiveDisc;
                     continue;
                 }
 
@@ -1019,59 +1034,58 @@ class SaleReturnController extends Controller
                 $itemDisplayUnit = 'pc';
 
                 if ($isWeightMode) {
+                    $lineGross = round($inputQty * $price, 2);
                     if ($isPcsUnit) {
                         // Returned in pieces for a weight/meter product: stock in warehouse is in KG/Meters
                         $stockQty = $inputQty * $ppb;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = 'pcs';
                         $boxes = 0;
                         $loosePieces = 0;
                     } elseif ($saleUnit === 'in' || $saleUnit === 'inch' || $saleUnit === 'inches') {
                         $stockQty = $inputQty / 12;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = 'in';
                         $boxes = 0;
                         $loosePieces = 0;
                     } elseif ($saleUnit === 'gm' || $saleUnit === 'mm') {
                         $stockQty = $inputQty / 1000;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = ($sizeMode === 'by_meter') ? 'mm' : 'gm';
                         $boxes = 0;
                         $loosePieces = 0;
                     } else {
                         $stockQty = $inputQty;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = ($sizeMode === 'by_meter') ? 'mtr' : (($sizeMode === 'by_feet') ? 'ft' : 'kg');
                         $boxes = 0;
                         $loosePieces = 0;
                     }
                 } elseif ($sizeMode === 'by_size') {
                     $stockQty = $inputQty;
-                    $lineTotal = round(($ppm2 * $inputQty * $price) - $itemDisc, 2);
+                    $lineGross = round($ppm2 * $inputQty * $price, 2);
                     $itemDisplayUnit = $saleUnit ?: 'pc';
                     $boxes = floor($inputQty / ($ppb > 0 ? $ppb : 1));
                     $loosePieces = fmod((float)$inputQty, (float)($ppb > 0 ? $ppb : 1));
                 } elseif ($sizeMode === 'by_cartons' || $sizeMode === 'by_carton') {
+                    $lineGross = round($inputQty * $price, 2);
                     if ($saleUnit === 'pcs' || $saleUnit === 'pc') {
                         $stockQty = $inputQty;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = 'pcs';
                         $boxes = floor($inputQty / ($ppb > 0 ? $ppb : 1));
                         $loosePieces = fmod((float)$inputQty, (float)($ppb > 0 ? $ppb : 1));
                     } else {
                         $stockQty = $inputQty * $ppb;
-                        $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
                         $itemDisplayUnit = 'ctn';
                         $boxes = floor($inputQty);
                         $loosePieces = fmod((float)$inputQty, 1) * $ppb;
                     }
                 } else {
                     $stockQty = $inputQty;
-                    $lineTotal = round(($inputQty * $price) - $itemDisc, 2);
+                    $lineGross = round($inputQty * $price, 2);
                     $itemDisplayUnit = $saleUnit ?: 'pc';
                     $boxes = floor($inputQty / ($ppb > 0 ? $ppb : 1));
                     $loosePieces = fmod((float)$inputQty, (float)($ppb > 0 ? $ppb : 1));
                 }
+
+                $effectiveDisc = min($lineGross, max(0, $itemDisc));
+                $lineTotal = round($lineGross - $effectiveDisc, 2);
 
                 SaleReturnItem::create([
                     'sale_return_id' => $return->id,
@@ -1082,7 +1096,7 @@ class SaleReturnController extends Controller
                     'boxes' => $boxes + ($ppb > 0 ? ($loosePieces / $ppb) : 0),
                     'loose_pieces' => $loosePieces,
                     'price' => $price,
-                    'item_discount' => $itemDisc,
+                    'item_discount' => $effectiveDisc,
                     'unit' => $itemDisplayUnit,
                     'line_total' => $lineTotal,
                 ]);
@@ -1126,20 +1140,22 @@ class SaleReturnController extends Controller
                     'updated_at' => $now,
                 ];
 
-                $subtotal += $lineTotal;
-                $totalItemDiscount += $itemDisc;
+                $subtotal += $lineGross;
+                $totalItemDiscount += $effectiveDisc;
             }
 
             if (!empty($movements)) {
                 DB::table('stock_movements')->insert($movements);
             }
 
-            $netAmount = ($subtotal - $totalItemDiscount) - ($request->extra_discount ?? 0);
+            $extraDiscount = max(0, (float) ($request->extra_discount ?? 0));
+            $netAmount = max(0, round(($subtotal - $totalItemDiscount) - $extraDiscount, 2));
 
             // Direct returns purely adjust customer balance in ledger (Credit Note)
             $return->update([
                 'bill_amount' => $subtotal,
                 'item_discount' => $totalItemDiscount,
+                'extra_discount' => $extraDiscount,
                 'net_amount' => $netAmount,
                 'paid' => 0,
                 'balance' => $netAmount,
@@ -1150,6 +1166,8 @@ class SaleReturnController extends Controller
             if (method_exists($transactionService, 'createSaleReturnVoucher')) {
                 $transactionService->createSaleReturnVoucher($return);
             }
+
+            $this->syncCustomerLedgerForReturn($return, $netAmount, null);
 
             DB::commit();
 
@@ -1166,7 +1184,35 @@ class SaleReturnController extends Controller
      */
     public function viewReturn($id)
     {
-        $return = SaleReturn::with(['customer', 'sale', 'items.product'])->findOrFail($id);
+        $return = SaleReturn::with(['customer', 'sale.returns', 'warehouse', 'items.product'])->findOrFail($id);
         return view('admin_panel.sale.sale_return.show', compact('return'));
+    }
+
+    /**
+     * Keep legacy CustomerLedger and Customer.previous_balance aligned with posted return vouchers.
+     */
+    private function syncCustomerLedgerForReturn(SaleReturn $return, float $creditDelta, ?Sale $sale): void
+    {
+        $customerId = $sale ? $sale->customer_id : $return->customer_id;
+        if (!$customerId || abs($creditDelta) < 0.001) {
+            return;
+        }
+
+        $balanceService = app(\App\Services\BalanceService::class);
+        $newBalance = $balanceService->getCustomerBalance($customerId);
+        $prevBalance = round($newBalance + $creditDelta, 2);
+
+        \App\Models\CustomerLedger::create([
+            'customer_id' => $customerId,
+            'admin_or_user_id' => auth()->id() ?? 1,
+            'previous_balance' => $prevBalance,
+            'opening_balance' => 0,
+            'closing_balance' => $newBalance,
+            'description' => "Sale Return #{$return->return_invoice}" . ($sale ? " (Invoice #{$sale->invoice_no})" : ''),
+        ]);
+
+        Customer::where('id', $customerId)->update([
+            'previous_balance' => $newBalance,
+        ]);
     }
 }

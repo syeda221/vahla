@@ -31,7 +31,16 @@
                                     </tr>
                                     <tr>
                                         <td class="fw-bold">Original Invoice:</td>
-                                        <td>{{ $return->sale->invoice_no ?? 'N/A' }}</td>
+                                        <td>
+                                            @if ($return->sale)
+                                                <a href="{{ route('sales.invoice', $return->sale->id) }}" target="_blank" class="fw-bold text-primary text-decoration-none">
+                                                    {{ $return->sale->invoice_no ?? ('#' . $return->sale->id) }}
+                                                    <i class="fas fa-external-link-alt small ms-1"></i>
+                                                </a>
+                                            @else
+                                                N/A
+                                            @endif
+                                        </td>
                                     </tr>
                                     <tr>
                                         <td class="fw-bold">Return Date:</td>
@@ -48,7 +57,7 @@
                                 </table>
                             </div>
                             <div class="col-md-6">
-                                <h6 class="text-muted text-uppercase small mb-3">Financial Summary</h6>
+                                <h6 class="text-muted text-uppercase small mb-3">Return Financial Summary</h6>
                                 <table class="table table-sm">
                                     <tr>
                                         <td class="fw-bold">Bill Amount:</td>
@@ -65,7 +74,7 @@
                                             -{{ number_format($return->extra_discount ?? 0, 2) }}</td>
                                     </tr>
                                     <tr class="border-top">
-                                        <td class="fw-bold">Net Amount:</td>
+                                        <td class="fw-bold">Net Return Amount:</td>
                                         <td class="text-end fw-bold text-primary">
                                             {{ number_format($return->net_amount, 2) }}</td>
                                     </tr>
@@ -74,7 +83,7 @@
                                         <td class="text-end text-success">{{ number_format($return->paid, 2) }}</td>
                                     </tr>
                                     <tr>
-                                        <td class="fw-bold">Balance:</td>
+                                        <td class="fw-bold">Credited / Unrefunded:</td>
                                         <td class="text-end {{ $return->balance > 0 ? 'text-danger' : 'text-success' }}">
                                             {{ number_format($return->balance, 2) }}
                                         </td>
@@ -82,6 +91,54 @@
                                 </table>
                             </div>
                         </div>
+
+                        @if ($return->sale)
+                        <div class="p-3 mb-4 rounded-3 border bg-light">
+                            <h6 class="text-muted text-uppercase small fw-bold mb-2">
+                                <i class="fas fa-file-invoice-dollar me-1 text-primary"></i>
+                                Linked Invoice Summary ({{ $return->sale->invoice_no }})
+                            </h6>
+                            <div class="row g-2 text-center">
+                                <div class="col-6 col-md-2">
+                                    <div class="p-2 bg-white rounded border">
+                                        <small class="text-muted d-block">Original Invoice</small>
+                                        <strong class="text-dark">Rs. {{ number_format((float)$return->sale->total_net, 2) }}</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-2">
+                                    <div class="p-2 bg-white rounded border">
+                                        <small class="text-muted d-block">Total Returned</small>
+                                        <strong class="text-danger">-Rs. {{ number_format($return->sale->returned_amount, 2) }}</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-3">
+                                    <div class="p-2 bg-white rounded border border-primary">
+                                        <small class="text-muted d-block">Remaining Invoice Net</small>
+                                        <strong class="text-primary">Rs. {{ number_format($return->sale->effective_net, 2) }}</strong>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-2">
+                                    <div class="p-2 bg-white rounded border">
+                                        <small class="text-muted d-block">Paid (Net Retained)</small>
+                                        <strong class="text-success">Rs. {{ number_format($return->sale->net_paid, 2) }}</strong>
+                                    </div>
+                                </div>
+                                <div class="col-12 col-md-3">
+                                    <div class="p-2 bg-white rounded border">
+                                        @if ($return->sale->return_credit > 0.001)
+                                            <small class="text-muted d-block">Customer Credit</small>
+                                            <strong class="text-info">Rs. {{ number_format($return->sale->return_credit, 2) }}</strong>
+                                        @else
+                                            <small class="text-muted d-block">Remaining Due</small>
+                                            <strong class="{{ $return->sale->due_amount > 0.001 ? 'text-danger' : 'text-success' }}">
+                                                Rs. {{ number_format($return->sale->due_amount, 2) }}
+                                            </strong>
+                                        @endif
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        @endif
 
                         {{-- Return Items --}}
                         <h6 class="text-muted text-uppercase small mb-3">Returned Items</h6>
