@@ -441,8 +441,11 @@
                         $dispQty = $totalPieces;
                         $dispUnit = 'Pcs';
 
-                        if (!empty($vUnitRaw) && !in_array($vUnitLower, ['standard', 'default', '-'])) {
-                            // Variant has its own specified unit (e.g. Ft, Mtr, Kg, Gm, Pcs, Box, Roll, etc.)
+                        if (in_array($vUnitLower, ['pcs', 'piece', 'pc'])) {
+                            $dispQty = $totalPieces;
+                            $dispUnit = ucfirst($vUnitRaw);
+                        } elseif (!empty($vUnitRaw) && !in_array($vUnitLower, ['standard', 'default', '-'])) {
+                            // Variant has its own specified unit (e.g. Ft, Mtr, Kg, Gm, Box, Roll, etc.)
                             if ($rawSoldQty > 0) {
                                 $dispQty = $rawSoldQty;
                             } elseif ($convFactor > 0 && abs($convFactor - 1.0) > 0.00001) {
@@ -503,10 +506,7 @@
                         if ($vColor) $vExtra[] = $vColor;
                         $vExtraStr = count($vExtra) > 0 ? ' (' . implode(', ', $vExtra) . ')' : '';
 
-                        $productTitle = $item['item_name'];
-                        if ($vName && strtolower(trim($vName)) !== strtolower(trim($productTitle))) {
-                            $productTitle .= ' — ' . $vName;
-                        }
+                        $productTitle = !empty(trim($vName)) ? $vName : $item['item_name'];
                         $productTitle .= $vExtraStr;
                         
                         $retQty = (float)($item['returned_qty'] ?? 0);
