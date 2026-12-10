@@ -14,6 +14,9 @@ start "" /B php artisan serve --host=127.0.0.1 --port=8000 >nul 2>&1
 echo [3/3] Starting 5-Second Real-Time Auto-Sync Daemon...
 start "" /B php artisan sync:daemon --interval=5
 
+timeout /t 2 /nobreak >nul
+start "" "http://127.0.0.1:8000"
+
 echo.
 echo ====================================================================
 echo   SUCCESS! Vahla ERP is running and continuously syncing.
