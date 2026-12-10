@@ -18,7 +18,7 @@ echo.
 echo ====================================================================
 echo   SUCCESS! Vahla ERP is running and continuously syncing.
 echo   Local URL: http://127.0.0.1:8000
-echo   Cloud URL: https://test.binsultansweet.com
+echo   Cloud URL: https://vahla.binsultansweet.com
 echo ====================================================================
 echo.
 pause
