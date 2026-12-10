@@ -1,6 +1,6 @@
 @echo off
 title Vahla Mill Store - Offline POS with Real-Time Auto-Sync
-cd /d "d:\vahla"
+cd /d "%~dp0"
 echo ====================================================================
 echo   VAHLA MILL STORE - OFFLINE POS ^& REAL-TIME CLOUD SYNCHRONIZER
 echo ====================================================================
