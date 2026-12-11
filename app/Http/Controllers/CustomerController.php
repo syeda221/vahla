@@ -19,7 +19,10 @@ class CustomerController extends Controller
         $type   = $request->type   ?? 'Main Customer';
         $search = $request->search ?? '';
 
-        $query = Customer::query();
+        $query = Customer::query()
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhere('status', '!=', 'inactive');
+            });
 
         if ($type && $type !== 'Main Customer' && $type !== 'all') {
             $query->where('customer_type', $type);
