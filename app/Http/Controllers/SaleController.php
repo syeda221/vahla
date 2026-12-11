@@ -4048,12 +4048,17 @@ class SaleController extends Controller
         $allSales = Sale::with('returns')->where("customer_id", $sale->customer_id)->get();
         $totalInvoicesDue = round((float) $allSales->sum(fn($s) => $s->due_amount), 2);
 
-        // Fetch latest closing balance from CustomerLedger
-        $lastLedger = \App\Models\CustomerLedger::where("customer_id", $sale->customer_id)
-            ->orderBy("id", "desc")
+        // Calculate net balance from JournalEntry (single source of truth)
+        $journalTotals = \App\Models\JournalEntry::where("party_type", \App\Models\Customer::class)
+            ->where("party_id", $sale->customer_id)
+            ->selectRaw("COALESCE(SUM(debit), 0) as total_debit, COALESCE(SUM(credit), 0) as total_credit, COUNT(*) as entry_count")
             ->first();
-        
-        $closingBalance = $lastLedger ? (float) $lastLedger->closing_balance : (float) ($customer->previous_balance ?? 0);
+
+        if ($journalTotals && (int) $journalTotals->entry_count > 0) {
+            $closingBalance = round((float) $journalTotals->total_debit - (float) $journalTotals->total_credit, 2);
+        } else {
+            $closingBalance = round((float) ($customer->previous_balance ?? 0), 2);
+        }
 
         if ($closingBalance <= 0) {
             $availableAdvance = abs($closingBalance) + max(0, $totalInvoicesDue);

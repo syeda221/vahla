@@ -45,9 +45,17 @@ class CustomerController extends Controller
 
         $data = $customer->toArray();
         
-        // Fetch latest closing balance from customer ledger
-        $latestLedger = \App\Models\CustomerLedger::where('customer_id', $customer->id)->orderBy('id', 'desc')->first();
-        $closingBalance = $latestLedger ? (float)$latestLedger->closing_balance : (float)($customer->previous_balance ?? 0);
+        // Calculate net balance from JournalEntry (single source of truth)
+        $journalTotals = JournalEntry::where('party_type', Customer::class)
+            ->where('party_id', $customer->id)
+            ->selectRaw('COALESCE(SUM(debit), 0) as total_debit, COALESCE(SUM(credit), 0) as total_credit, COUNT(*) as entry_count')
+            ->first();
+
+        if ($journalTotals && (int) $journalTotals->entry_count > 0) {
+            $closingBalance = round((float) $journalTotals->total_debit - (float) $journalTotals->total_credit, 2);
+        } else {
+            $closingBalance = round((float) ($customer->previous_balance ?? 0), 2);
+        }
 
         $data['previous_balance'] = $closingBalance;
         $data['balance_range'] = $customer->balance_range ?? 0;
