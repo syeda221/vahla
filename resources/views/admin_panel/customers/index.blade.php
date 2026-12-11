@@ -31,6 +31,18 @@
                     <div class="alert alert-success">{{ session('success') }}</div>
                 @endif
 
+                <div class="row mb-3">
+                    <div class="col-md-5">
+                        <div class="input-group">
+                            <span class="input-group-text"><i class="fa fa-search"></i></span>
+                            <input type="text" id="customerLiveSearch" class="form-control"
+                                placeholder="Search by customer name, ID, or mobile...">
+                            <button type="button" id="clearCustomerSearch" class="btn btn-outline-secondary d-none"
+                                title="Clear">&times;</button>
+                        </div>
+                    </div>
+                </div>
+
                 <table class="table table-bordered table-striped">
                     <thead>
                         <tr>
@@ -43,7 +55,7 @@
                             <th>Actions</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody id="customerTableBody">
                         @foreach ($customers as $customer)
                             <tr>
                                 <td>{{ $customer->customer_id }}</td>
@@ -89,10 +101,52 @@
                                 </td>
                             </tr>
                         @endforeach
+                        <tr id="noCustomerMatchRow" class="d-none">
+                            <td colspan="7" class="text-center text-muted py-3">No matching customers found.</td>
+                        </tr>
                     </tbody>
                 </table>
             </div>
         </div>
     </div>
     </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            const searchInput = document.getElementById('customerLiveSearch');
+            const clearBtn = document.getElementById('clearCustomerSearch');
+            const tbody = document.getElementById('customerTableBody');
+            const noMatchRow = document.getElementById('noCustomerMatchRow');
+
+            if (!searchInput || !tbody) return;
+
+            function filterCustomers() {
+                const query = searchInput.value.trim().toLowerCase();
+                clearBtn.classList.toggle('d-none', query === '');
+
+                const rows = tbody.querySelectorAll('tr:not(#noCustomerMatchRow)');
+                let visibleCount = 0;
+
+                rows.forEach(function(row) {
+                    const custId = (row.cells[0]?.textContent || '').toLowerCase();
+                    const name = (row.cells[1]?.textContent || '').toLowerCase();
+                    const mobile = (row.cells[2]?.textContent || '').toLowerCase();
+                    const match = !query || name.includes(query) || custId.includes(query) || mobile.includes(query);
+                    row.style.display = match ? '' : 'none';
+                    if (match) visibleCount++;
+                });
+
+                if (noMatchRow) {
+                    noMatchRow.classList.toggle('d-none', visibleCount > 0 || rows.length === 0);
+                }
+            }
+
+            searchInput.addEventListener('input', filterCustomers);
+            clearBtn.addEventListener('click', function() {
+                searchInput.value = '';
+                filterCustomers();
+                searchInput.focus();
+            });
+        });
+    </script>
 @endsection

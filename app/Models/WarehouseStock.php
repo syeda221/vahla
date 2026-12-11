@@ -15,6 +15,8 @@ class WarehouseStock extends Model
         'quantity',
         'total_pieces',
         'remarks',
+        'uuid',
+        'is_synced',
     ];
 
     public function warehouse()
@@ -46,6 +48,18 @@ class WarehouseStock extends Model
 
     protected static function booted()
     {
+        static::creating(function ($model) {
+            if (empty($model->uuid)) {
+                $model->uuid = (string) \Illuminate\Support\Str::uuid();
+            }
+        });
+
+        static::saving(function ($model) {
+            if (!$model->isDirty('is_synced')) {
+                $model->is_synced = 0;
+            }
+        });
+
         static::saved(function ($warehouseStock) {
             $product = $warehouseStock->product;
             if ($product && !is_null($product->alert_quantity)) {

@@ -86,6 +86,10 @@ class SyncController extends Controller
         $knownCustomerUuids = Customer::whereNotNull('uuid')->pluck('uuid')->toArray();
         $knownSaleUuids = Sale::whereNotNull('uuid')->pluck('uuid')->toArray();
 
+        // 4b. Collect unsynced products & warehouse stocks (if sync columns exist)
+        [$products, $warehouseStocks] = $this->collectUnsyncedProductsAndStocks();
+        $deliveryChallans = $this->collectUnsyncedDeliveryChallans();
+
         try {
             // Send payload to cloud via HTTP Client (withoutVerifying to bypass SSL issues)
             $response = Http::timeout(60)
@@ -95,6 +99,9 @@ class SyncController extends Controller
                     'customers' => $customers,
                     'sales' => $sales,
                     'accounts' => $accounts,
+                    'products' => $products,
+                    'warehouse_stocks' => $warehouseStocks,
+                    'delivery_challans' => $deliveryChallans,
                     'known_customer_uuids' => $knownCustomerUuids,
                     'known_sale_uuids' => $knownSaleUuids,
                 ]);
@@ -108,6 +115,15 @@ class SyncController extends Controller
                     }
                     if (!empty($sales)) {
                         Sale::whereIn('uuid', collect($sales)->pluck('uuid'))->update(['is_synced' => 1]);
+                    }
+                    if (!empty($products)) {
+                        Product::whereIn('uuid', collect($products)->pluck('uuid'))->update(['is_synced' => 1]);
+                    }
+                    if (!empty($warehouseStocks)) {
+                        \App\Models\WarehouseStock::whereIn('uuid', collect($warehouseStocks)->pluck('uuid'))->update(['is_synced' => 1]);
+                    }
+                    if (!empty($deliveryChallans)) {
+                        \App\Models\DeliveryChallan::whereIn('uuid', collect($deliveryChallans)->pluck('uuid'))->update(['is_synced' => 1]);
                     }
 
                     $pulledAccountsCount = 0;
@@ -293,6 +309,13 @@ class SyncController extends Controller
                             Log::error('Error applying pulled cloud sales locally: ' . $ex->getMessage());
                         }
                     }
+
+                    // B3. Apply pulled Cloud products & warehouse stocks onto Local
+                    $this->applyIncomingProductsAndStocks(
+                        $resData['cloud_products'] ?? [],
+                        $resData['cloud_warehouse_stocks'] ?? []
+                    );
+                    $this->applyIncomingDeliveryChallans($resData['cloud_delivery_challans'] ?? []);
 
                     $msg = 'Synchronization successful!';
                     if (count($sales) > 0 || count($customers) > 0) {
@@ -570,12 +593,24 @@ class SyncController extends Controller
                 ];
             })->toArray();
 
+            // 6b. Apply incoming products & warehouse stocks from Local, and return recent Cloud changes
+            $this->applyIncomingProductsAndStocks(
+                $payload['products'] ?? [],
+                $payload['warehouse_stocks'] ?? []
+            );
+            [$cloudProductsForLocal, $cloudStocksForLocal] = $this->collectUnsyncedProductsAndStocks();
+            $this->applyIncomingDeliveryChallans($payload['delivery_challans'] ?? []);
+            $cloudDcsForLocal = $this->collectUnsyncedDeliveryChallans();
+
             return response()->json([
                 'status' => 'success',
                 'message' => 'Sync payload processed successfully.',
                 'cloud_accounts' => $cloudAccountsForLocal,
                 'cloud_customers' => $cloudCustomersForLocal,
                 'cloud_sales' => $cloudSalesForLocal,
+                'cloud_products' => $cloudProductsForLocal,
+                'cloud_warehouse_stocks' => $cloudStocksForLocal,
+                'cloud_delivery_challans' => $cloudDcsForLocal,
                 'product_stocks' => $productStocks,
                 'customer_balances' => $customerBalances
             ]);
@@ -583,6 +618,250 @@ class SyncController extends Controller
             DB::rollBack();
             Log::error('Sync error on cloud: ' . $ex->getMessage());
             return response()->json(['status' => 'error', 'message' => $ex->getMessage()], 500);
+        }
+    }
+
+    private function collectUnsyncedProductsAndStocks(): array
+    {
+        $products = [];
+        $stocks = [];
+
+        if (\Illuminate\Support\Facades\Schema::hasColumn('products', 'is_synced')) {
+            $products = Product::where('is_synced', 0)
+                ->limit(100)
+                ->get()
+                ->map(function ($p) {
+                    $data = $p->toArray();
+                    unset($data['id']);
+                    return $data;
+                })
+                ->toArray();
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasColumn('warehouse_stocks', 'is_synced')) {
+            $stocks = \App\Models\WarehouseStock::with('product:id,uuid,item_code')
+                ->where('is_synced', 0)
+                ->limit(100)
+                ->get()
+                ->map(function ($ws) {
+                    return [
+                        'uuid' => $ws->uuid,
+                        'warehouse_id' => $ws->warehouse_id,
+                        'product_uuid' => $ws->product ? $ws->product->uuid : null,
+                        'product_code' => $ws->product ? $ws->product->item_code : null,
+                        'quantity' => $ws->quantity,
+                        'total_pieces' => $ws->total_pieces,
+                        'remarks' => $ws->remarks,
+                        'updated_at' => $ws->updated_at ? $ws->updated_at->toDateTimeString() : null,
+                    ];
+                })
+                ->toArray();
+        }
+
+        return [$products, $stocks];
+    }
+
+    private function applyIncomingProductsAndStocks(array $products, array $stocks): void
+    {
+        if (!empty($products) && \Illuminate\Support\Facades\Schema::hasColumn('products', 'uuid')) {
+            foreach ($products as $pData) {
+                $uuid = $pData['uuid'] ?? null;
+                $itemCode = $pData['item_code'] ?? null;
+                if (!$uuid && !$itemCode) {
+                    continue;
+                }
+
+                $existing = Product::when($uuid, fn($q) => $q->where('uuid', $uuid))
+                    ->when(!$uuid && $itemCode, fn($q) => $q->where('item_code', $itemCode))
+                    ->first();
+
+                if (!$existing && $itemCode) {
+                    $existing = Product::where('item_code', $itemCode)->first();
+                }
+
+                $incomingUpdated = !empty($pData['updated_at']) ? strtotime($pData['updated_at']) : 0;
+                unset($pData['id'], $pData['deleted_at']);
+                $pData['is_synced'] = 1;
+
+                if ($existing) {
+                    $localUpdated = $existing->updated_at ? $existing->updated_at->timestamp : 0;
+                    if ($incomingUpdated >= $localUpdated) {
+                        $existing->forceFill($pData)->saveQuietly();
+                    }
+                } else {
+                    Product::create($pData);
+                }
+            }
+        }
+
+        if (!empty($stocks) && \Illuminate\Support\Facades\Schema::hasColumn('warehouse_stocks', 'uuid')) {
+            foreach ($stocks as $sData) {
+                $product = null;
+                if (!empty($sData['product_uuid'])) {
+                    $product = Product::where('uuid', $sData['product_uuid'])->first();
+                }
+                if (!$product && !empty($sData['product_code'])) {
+                    $product = Product::where('item_code', $sData['product_code'])->first();
+                }
+                if (!$product) {
+                    continue;
+                }
+
+                $uuid = $sData['uuid'] ?? null;
+                $existing = \App\Models\WarehouseStock::when($uuid, fn($q) => $q->where('uuid', $uuid))
+                    ->first();
+
+                if (!$existing) {
+                    $existing = \App\Models\WarehouseStock::where('warehouse_id', $sData['warehouse_id'])
+                        ->where('product_id', $product->id)
+                        ->first();
+                }
+
+                $incomingUpdated = !empty($sData['updated_at']) ? strtotime($sData['updated_at']) : 0;
+                $attrs = [
+                    'uuid' => $uuid ?: ($existing->uuid ?? (string) \Illuminate\Support\Str::uuid()),
+                    'warehouse_id' => $sData['warehouse_id'],
+                    'product_id' => $product->id,
+                    'quantity' => $sData['quantity'] ?? 0,
+                    'total_pieces' => $sData['total_pieces'] ?? 0,
+                    'remarks' => $sData['remarks'] ?? null,
+                    'is_synced' => 1,
+                ];
+
+                if ($existing) {
+                    $localUpdated = $existing->updated_at ? $existing->updated_at->timestamp : 0;
+                    if ($incomingUpdated >= $localUpdated) {
+                        $existing->forceFill($attrs)->saveQuietly();
+                    }
+                } else {
+                    \App\Models\WarehouseStock::create($attrs);
+                }
+            }
+        }
+    }
+
+    private function collectUnsyncedDeliveryChallans(): array
+    {
+        if (!\Illuminate\Support\Facades\Schema::hasColumn('delivery_challans', 'is_synced')) {
+            return [];
+        }
+
+        return \App\Models\DeliveryChallan::with(['items.product:id,uuid,item_code', 'customer:id,uuid', 'sale:id,uuid', 'invoice:id,uuid'])
+            ->where('is_synced', 0)
+            ->limit(50)
+            ->get()
+            ->map(function ($dc) {
+                $items = $dc->items->map(function ($item) {
+                    return [
+                        'product_uuid' => $item->product ? $item->product->uuid : null,
+                        'product_code' => $item->product ? $item->product->item_code : null,
+                        'description' => $item->description,
+                        'warehouse_id' => $item->warehouse_id,
+                        'warehouse_breakdown' => $item->warehouse_breakdown,
+                        'delivered_qty' => $item->delivered_qty,
+                        'boxes' => $item->boxes,
+                        'loose_pieces' => $item->loose_pieces,
+                        'color' => $item->color,
+                        'price' => $item->price,
+                    ];
+                })->toArray();
+
+                return [
+                    'uuid' => $dc->uuid,
+                    'dc_number' => $dc->dc_number,
+                    'reference_no' => $dc->reference_no,
+                    'dc_date' => $dc->dc_date,
+                    'status' => $dc->status,
+                    'is_invoiced' => $dc->is_invoiced,
+                    'remarks' => $dc->remarks,
+                    'comment' => $dc->comment,
+                    'customer_uuid' => $dc->customer ? $dc->customer->uuid : null,
+                    'sale_uuid' => $dc->sale ? $dc->sale->uuid : null,
+                    'invoice_uuid' => $dc->invoice ? $dc->invoice->uuid : null,
+                    'updated_at' => $dc->updated_at ? $dc->updated_at->toDateTimeString() : null,
+                    'items' => $items,
+                ];
+            })
+            ->toArray();
+    }
+
+    private function applyIncomingDeliveryChallans(array $challans): void
+    {
+        if (empty($challans) || !\Illuminate\Support\Facades\Schema::hasColumn('delivery_challans', 'uuid')) {
+            return;
+        }
+
+        foreach ($challans as $dcData) {
+            $uuid = $dcData['uuid'] ?? null;
+            if (!$uuid) {
+                continue;
+            }
+
+            $customerId = !empty($dcData['customer_uuid'])
+                ? Customer::where('uuid', $dcData['customer_uuid'])->value('id')
+                : null;
+            $saleId = !empty($dcData['sale_uuid'])
+                ? Sale::where('uuid', $dcData['sale_uuid'])->value('id')
+                : null;
+            $invoiceId = !empty($dcData['invoice_uuid'])
+                ? Sale::where('uuid', $dcData['invoice_uuid'])->value('id')
+                : null;
+
+            $existing = \App\Models\DeliveryChallan::where('uuid', $uuid)->first();
+            $incomingUpdated = !empty($dcData['updated_at']) ? strtotime($dcData['updated_at']) : 0;
+
+            $attrs = [
+                'uuid' => $uuid,
+                'dc_number' => $dcData['dc_number'] ?? null,
+                'reference_no' => $dcData['reference_no'] ?? null,
+                'dc_date' => $dcData['dc_date'] ?? null,
+                'status' => $dcData['status'] ?? 'pending',
+                'is_invoiced' => $dcData['is_invoiced'] ?? 0,
+                'remarks' => $dcData['remarks'] ?? null,
+                'comment' => $dcData['comment'] ?? null,
+                'customer_id' => $customerId,
+                'sale_id' => $saleId,
+                'invoice_id' => $invoiceId,
+                'is_synced' => 1,
+            ];
+
+            if ($existing) {
+                $localUpdated = $existing->updated_at ? $existing->updated_at->timestamp : 0;
+                if ($incomingUpdated < $localUpdated) {
+                    continue;
+                }
+                $existing->forceFill($attrs)->saveQuietly();
+                $dc = $existing;
+                $dc->items()->delete();
+            } else {
+                $dc = \App\Models\DeliveryChallan::create($attrs);
+            }
+
+            foreach ($dcData['items'] ?? [] as $itemData) {
+                $product = null;
+                if (!empty($itemData['product_uuid'])) {
+                    $product = Product::where('uuid', $itemData['product_uuid'])->first();
+                }
+                if (!$product && !empty($itemData['product_code'])) {
+                    $product = Product::where('item_code', $itemData['product_code'])->first();
+                }
+                if (!$product) {
+                    continue;
+                }
+
+                \App\Models\DeliveryChallanItem::create([
+                    'delivery_challan_id' => $dc->id,
+                    'product_id' => $product->id,
+                    'description' => $itemData['description'] ?? null,
+                    'warehouse_id' => $itemData['warehouse_id'] ?? null,
+                    'warehouse_breakdown' => $itemData['warehouse_breakdown'] ?? null,
+                    'delivered_qty' => $itemData['delivered_qty'] ?? 0,
+                    'boxes' => $itemData['boxes'] ?? 0,
+                    'loose_pieces' => $itemData['loose_pieces'] ?? 0,
+                    'color' => $itemData['color'] ?? null,
+                    'price' => $itemData['price'] ?? 0,
+                ]);
+            }
         }
     }
 }

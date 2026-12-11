@@ -21,7 +21,24 @@ class DeliveryChallan extends Model
         'comment',
         'created_by',
         'attachment',
+        'uuid',
+        'is_synced',
     ];
+
+    protected static function booted()
+    {
+        static::creating(function ($model) {
+            if (empty($model->uuid)) {
+                $model->uuid = (string) \Illuminate\Support\Str::uuid();
+            }
+        });
+
+        static::saving(function ($model) {
+            if (!$model->isDirty('is_synced')) {
+                $model->is_synced = 0;
+            }
+        });
+    }
 
     public function invoice()
     {
