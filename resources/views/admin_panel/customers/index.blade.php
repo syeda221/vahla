@@ -27,6 +27,22 @@
                     <a href="{{ route('customer.payments') }}" class="btn btn-primary mb-3">payment</a>
                 @endcan
 
+                {{-- Customer Search --}}
+                <form method="GET" action="{{ route('customers.index') }}" class="d-flex flex-wrap gap-2 mb-3">
+                    <input type="text" name="search" value="{{ request('search') }}" class="form-control"
+                        style="max-width: 320px;" placeholder="Search by name, customer ID or mobile...">
+                    <button type="submit" class="btn btn-primary"><i class="fas fa-search"></i> Search</button>
+                    @if (request('search'))
+                        <a href="{{ route('customers.index') }}" class="btn btn-outline-secondary">Clear</a>
+                    @endif
+                </form>
+
+                @if (request('search'))
+                    <p class="text-muted small">
+                        Showing results for "<strong>{{ request('search') }}</strong>" — {{ $customers->count() }} found.
+                    </p>
+                @endif
+
                 @if (session('success'))
                     <div class="alert alert-success">{{ session('success') }}</div>
                 @endif
@@ -44,7 +60,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach ($customers as $customer)
+                        @forelse ($customers as $customer)
                             <tr>
                                 <td>{{ $customer->customer_id }}</td>
                                 <td>{{ $customer->customer_name }}</td>
@@ -88,7 +104,13 @@
                                     @endcan
                                 </td>
                             </tr>
-                        @endforeach
+                        @empty
+                            <tr>
+                                <td colspan="7" class="text-center text-muted py-4">
+                                    No customers found{{ request('search') ? ' for "' . request('search') . '"' : '' }}.
+                                </td>
+                            </tr>
+                        @endforelse
                     </tbody>
                 </table>
             </div>

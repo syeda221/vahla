@@ -33,6 +33,9 @@ class CustomerController extends Controller
             });
         }
 
+        // Sirf active customers dropdown me dikhein (invoice/sale forms ke liye)
+        $query->where('status', 'active');
+
         $customers = $query->orderBy('customer_name')->get();
 
         return response()->json($customers);
@@ -55,15 +58,23 @@ class CustomerController extends Controller
 
     // //////////
 
-    public function index()
+    public function index(Request $request)
     {
-        $customers = Customer::latest()->get(); // no status filter
+        $search = $request->search ?? '';
 
-        // echo "<pre>";
-        // print_r($customers);
-        // echo "</pre>";
-        // dd();
-        return view('admin_panel.customers.index', compact('customers'));
+        $query = Customer::query();
+
+        if ($search) {
+            $query->where(function ($q) use ($search) {
+                $q->where('customer_name', 'like', "%{$search}%")
+                  ->orWhere('customer_id',   'like', "%{$search}%")
+                  ->orWhere('mobile',        'like', "%{$search}%");
+            });
+        }
+
+        $customers = $query->latest()->get();
+
+        return view('admin_panel.customers.index', compact('customers', 'search'));
     }
 
     public function toggleStatus($id)

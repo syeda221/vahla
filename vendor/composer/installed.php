@@ -1,14 +1,12 @@
 <?php return array(
     'root' => array(
         'name' => 'laravel/laravel',
-        'pretty_version' => 'dev-master',
-        'version' => 'dev-master',
-        'reference' => '0ec965d308eae3b1bb92a550a55aeb19ff804900',
+        'pretty_version' => 'dev-main',
+        'version' => 'dev-main',
+        'reference' => '90637cd5e8d4dcf256b13f10f431242d3f0accff',
         'type' => 'project',
         'install_path' => __DIR__ . '/../../',
-        'aliases' => array(
-            0 => '10.x-dev',
-        ),
+        'aliases' => array(),
         'dev' => true,
     ),
     'versions' => array(
@@ -436,14 +434,12 @@
             'dev_requirement' => false,
         ),
         'laravel/laravel' => array(
-            'pretty_version' => 'dev-master',
-            'version' => 'dev-master',
-            'reference' => '0ec965d308eae3b1bb92a550a55aeb19ff804900',
+            'pretty_version' => 'dev-main',
+            'version' => 'dev-main',
+            'reference' => '90637cd5e8d4dcf256b13f10f431242d3f0accff',
             'type' => 'project',
             'install_path' => __DIR__ . '/../../',
-            'aliases' => array(
-                0 => '10.x-dev',
-            ),
+            'aliases' => array(),
             'dev_requirement' => false,
         ),
         'laravel/pint' => array(
