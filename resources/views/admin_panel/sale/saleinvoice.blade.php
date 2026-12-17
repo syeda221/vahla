@@ -541,7 +541,7 @@
                         $dispUnit = 'Pcs';
 
                         if (in_array($vUnitLower, ['pcs', 'piece', 'pc'])) {
-                            $dispQty = $totalPieces;
+                            $dispQty = $rawSoldQty > 0 ? $rawSoldQty : $totalPieces;
                             $dispUnit = ucfirst($vUnitRaw);
                         } elseif (!empty($vUnitRaw) && !in_array($vUnitLower, ['standard', 'default', '-'])) {
                             // Variant has its own specified unit (e.g. Ft, Mtr, Kg, Gm, Box, Roll, etc.)

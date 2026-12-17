@@ -18,10 +18,10 @@ class POSController extends Controller
         // 1. Fetch all active products
         $products = Product::where('is_active', true)->with('warehouseStocks')->orderBy('item_code', 'asc')->get();
 
-        $posProducts = [];
+        // Pre-parse variants and collect product IDs that have variants to avoid N+1 queries
+        $parsedVariantsMap = [];
+        $variantProductIds = [];
         foreach ($products as $p) {
-            $ppb = $p->pieces_per_box > 0 ? $p->pieces_per_box : 1;
-
             $variants = [];
             if ($p->color) {
                 try {
@@ -31,24 +31,77 @@ class POSController extends Controller
                     }
                 } catch (\Exception $e) {}
             }
+            $parsedVariantsMap[$p->id] = $variants;
+            if (count($variants) > 0) {
+                $variantProductIds[] = $p->id;
+            }
+        }
+
+        // Batch-fetch all variant stock movement data in 5 queries instead of 5*N queries
+        $salesByProduct = collect();
+        $webSalesByProduct = collect();
+        $returnsByProduct = collect();
+        $saleItemsColorMap = [];
+        $purchasesByProduct = collect();
+        $purchaseReturnsByProduct = collect();
+
+        if (!empty($variantProductIds)) {
+            $salesByProduct = DB::table('sale_items')
+                ->whereIn('product_id', $variantProductIds)
+                ->select('product_id', 'total_pieces', 'color')
+                ->get()
+                ->groupBy('product_id');
+
+            $webSalesByProduct = DB::table('ecommerce_order_items as eoi')
+                ->join('ecommerce_orders as eo', 'eo.id', '=', 'eoi.ecommerce_order_id')
+                ->whereIn('eoi.product_id', $variantProductIds)
+                ->where('eo.is_stock_deducted', 1)
+                ->select('eoi.product_id', 'eoi.quantity as total_pieces', 'eoi.color', 'eoi.size')
+                ->get()
+                ->groupBy('product_id');
+
+            $allReturns = DB::table('sale_return_items as sri')
+                ->join('sale_returns as sr', 'sr.id', '=', 'sri.sale_return_id')
+                ->whereIn('sri.product_id', $variantProductIds)
+                ->select('sri.product_id', 'sri.qty', 'sri.color', 'sr.sale_id')
+                ->get();
+            $returnsByProduct = $allReturns->groupBy('product_id');
+
+            $allReturnSaleIds = $allReturns->pluck('sale_id')->filter()->unique()->toArray();
+            if (!empty($allReturnSaleIds)) {
+                $siList = DB::table('sale_items')
+                    ->whereIn('sale_id', $allReturnSaleIds)
+                    ->whereIn('product_id', $variantProductIds)
+                    ->select('sale_id', 'product_id', 'color')
+                    ->get();
+                foreach ($siList as $si) {
+                    $saleItemsColorMap[$si->product_id][$si->sale_id][] = $si->color;
+                }
+            }
+
+            $purchasesByProduct = DB::table('purchase_items as pi')
+                ->join('purchases as pur', 'pur.id', '=', 'pi.purchase_id')
+                ->whereIn('pi.product_id', $variantProductIds)
+                ->whereIn('pur.status_purchase', ['approved', 'Returned', 'Partial'])
+                ->select('pi.product_id', 'pi.qty', 'pi.unit', 'pi.pieces_per_box', 'pi.boxes_qty', 'pi.loose_qty', 'pi.color')
+                ->get()
+                ->groupBy('product_id');
+
+            $purchaseReturnsByProduct = DB::table('purchase_return_items as pri')
+                ->whereIn('pri.product_id', $variantProductIds)
+                ->select('pri.product_id', 'pri.qty', 'pri.color')
+                ->get()
+                ->groupBy('product_id');
+        }
+
+        $posProducts = [];
+        foreach ($products as $p) {
+            $ppb = $p->pieces_per_box > 0 ? $p->pieces_per_box : 1;
+            $variants = $parsedVariantsMap[$p->id] ?? [];
 
             if (count($variants) > 0) {
-                // Fetch all sales, returns, purchases, and purchase returns for this product to distribute
-                $salesList = DB::table('sale_items')
-                    ->where('product_id', $p->id)
-                    ->select('total_pieces', 'color')
-                    ->get();
-
-                // Fetch confirmed web sales
-                $webSalesList = DB::table('ecommerce_order_items as eoi')
-                    ->join('ecommerce_orders as eo', 'eo.id', '=', 'eoi.ecommerce_order_id')
-                    ->where('eoi.product_id', $p->id)
-                    ->where('eo.is_stock_deducted', 1)
-                    ->select('eoi.quantity as total_pieces', 'eoi.color', 'eoi.size')
-                    ->get();
-
-                $salesListArray = $salesList->toArray();
-                foreach ($webSalesList as $wItem) {
+                $salesListArray = ($salesByProduct[$p->id] ?? collect())->all();
+                foreach ($webSalesByProduct[$p->id] ?? [] as $wItem) {
                     $salesListArray[] = (object) [
                         'total_pieces' => $wItem->total_pieces,
                         'color' => json_encode([
@@ -59,36 +112,10 @@ class POSController extends Controller
                 }
                 $salesList = collect($salesListArray);
 
-                $returnsList = DB::table('sale_return_items as sri')
-                    ->join('sale_returns as sr', 'sr.id', '=', 'sri.sale_return_id')
-                    ->where('sri.product_id', $p->id)
-                    ->select('sri.qty', 'sri.color', 'sr.sale_id')
-                    ->get();
-
-                $saleIds = $returnsList->pluck('sale_id')->unique()->toArray();
-                $saleItemsMap = [];
-                if (!empty($saleIds)) {
-                    $siList = DB::table('sale_items')
-                        ->whereIn('sale_id', $saleIds)
-                        ->where('product_id', $p->id)
-                        ->select('sale_id', 'color')
-                        ->get();
-                    foreach ($siList as $si) {
-                        $saleItemsMap[$si->sale_id][] = $si->color;
-                    }
-                }
-
-                $purchasesList = DB::table('purchase_items as pi')
-                    ->join('purchases as pur', 'pur.id', '=', 'pi.purchase_id')
-                    ->where('pi.product_id', $p->id)
-                    ->whereIn('pur.status_purchase', ['approved', 'Returned', 'Partial'])
-                    ->select('pi.qty', 'pi.unit', 'pi.pieces_per_box', 'pi.boxes_qty', 'pi.loose_qty', 'pi.color')
-                    ->get();
-
-                $purchaseReturnsList = DB::table('purchase_return_items as pri')
-                    ->where('pri.product_id', $p->id)
-                    ->select('pri.qty', 'pri.color')
-                    ->get();
+                $returnsList = $returnsByProduct[$p->id] ?? collect();
+                $saleItemsMap = $saleItemsColorMap[$p->id] ?? [];
+                $purchasesList = $purchasesByProduct[$p->id] ?? collect();
+                $purchaseReturnsList = $purchaseReturnsByProduct[$p->id] ?? collect();
 
                 $variantItems = [];
                 $totalStockPieces = in_array($p->size_mode, ['by_kg', 'by_meter', 'by_feet']) ? (float) ($p->warehouseStocks->sum('total_pieces') ?? 0) : 0;
@@ -291,8 +318,8 @@ class POSController extends Controller
             }
         }
 
-        // 2. Fetch all customers
-        $customers = Customer::orderBy('customer_name')->get();
+        // 2. Fetch all active customers
+        $customers = Customer::where('status', 'active')->orderBy('customer_name')->get();
 
         // 3. Fetch all Cash/Bank Accounts
         $cashAndBankHeads = AccountHead::whereIn('name', ['Cash', 'Bank'])->pluck('id');

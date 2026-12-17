@@ -1210,18 +1210,20 @@
             $('#walkinNameInput').val('');
         });
 
-        // Filter Grid Products via Search Input
+        // Filter Grid Products via Search Input (debounced + safe string conversion + fast DOM toggle)
+        let posSearchTimer = null;
         $('#posSearch').on('input', function() {
-            let term = $(this).val().toLowerCase();
-            $('.product-card').each(function() {
-                let name = $(this).data('name').toLowerCase();
-                let sku = $(this).data('sku').toLowerCase();
-                if (name.includes(term) || sku.includes(term)) {
-                    $(this).show();
-                } else {
-                    $(this).hide();
+            clearTimeout(posSearchTimer);
+            const term = String($(this).val() || '').trim().toLowerCase();
+            posSearchTimer = setTimeout(function() {
+                const cards = document.querySelectorAll('.product-card');
+                for (let i = 0; i < cards.length; i++) {
+                    const card = cards[i];
+                    const name = String(card.dataset.name || '').toLowerCase();
+                    const sku = String(card.dataset.sku || '').toLowerCase();
+                    card.style.display = (!term || name.indexOf(term) !== -1 || sku.indexOf(term) !== -1) ? '' : 'none';
                 }
-            });
+            }, 120);
         });
 
         // Click on Product Card

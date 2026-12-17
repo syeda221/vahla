@@ -141,15 +141,11 @@
             box-sizing: border-box;
         }
 
-        /* Rotated A5 Portrait Copy (135mm x 198mm rotated 90deg to fill 198mm x 135mm wrapper) */
+        /* Upright A5 Copy by default */
         .copy {
-            position: absolute;
-            left: 198mm;
-            top: 0;
-            width: 135mm;
-            height: 198mm;
-            transform-origin: 0 0;
-            transform: rotate(90deg);
+            position: relative;
+            width: 100%;
+            min-height: 135mm;
             box-sizing: border-box;
             padding: 2mm 3.5mm;
             display: flex;
@@ -508,13 +504,9 @@
             }
 
             .copy {
-                position: absolute !important;
-                left: 198mm !important;
-                top: 0 !important;
-                width: 135mm !important;
-                height: 198mm !important;
-                transform-origin: 0 0 !important;
-                transform: rotate(90deg) !important;
+                position: relative !important;
+                width: 100% !important;
+                min-height: 135mm !important;
                 overflow: hidden !important;
                 page-break-inside: avoid !important;
                 break-inside: avoid !important;
