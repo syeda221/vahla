@@ -24,6 +24,14 @@ class SaleController extends Controller
 {
     private function applySalesFilters($query, Request $request, $ignoreStatus = false)
     {
+        $query->where(function ($q) {
+            $q->whereNull('customer_id')
+              ->orWhere('customer_id', 0)
+              ->orWhere('customer_id', '')
+              ->orWhereHas('customer_relation', function ($cq) {
+                  $cq->where('status', 'active');
+              });
+        });
         // Apply Status Filter
         if (!$ignoreStatus && $request->has('status') && $request->status != 'all') {
             if ($request->status === 'returned') {
@@ -237,7 +245,8 @@ class SaleController extends Controller
             ]);
         }
 
-        $customers = Customer::orderBy('customer_name')->get();
+        // Load active customers for filter dropdown
+        $customers = Customer::where('status', 'active')->orderBy('customer_name')->get();
 
         return view('admin_panel.sale.index', compact('sales', 'customers', 'stats'))->with('page_type', $pageType);
     }
@@ -273,7 +282,7 @@ class SaleController extends Controller
     }
     public function addsale(Request $request = null)
     {
-        $customer = Customer::all();
+        $customer = Customer::where('status', 'active')->get();
         $warehouse = Warehouse::all();
         
         // Ensure standard series exist (INV, TAX, CO, SO, QUO)

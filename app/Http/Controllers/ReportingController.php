@@ -1661,7 +1661,7 @@ class ReportingController extends Controller
 
     public function sale_report()
     {
-        $customers = \App\Models\Customer::orderBy('customer_name')->get();
+        $customers = \App\Models\Customer::where('status', 'active')->orderBy('customer_name')->get();
         return view('admin_panel.reporting.sale_report', compact('customers'));
     }
 
@@ -1689,7 +1689,15 @@ class ReportingController extends Controller
                 })
                 ->where('sale_type', '!=', 'quotation')
                 ->where('invoice_no', 'not like', 'SO-%')
-                ->where('invoice_no', 'not like', 'QUO-%');
+                ->where('invoice_no', 'not like', 'QUO-%')
+                ->where(function ($q) {
+                    $q->whereNull('customer_id')
+                        ->orWhere('customer_id', 0)
+                        ->orWhere('customer_id', '')
+                        ->orWhereHas('customer_relation', function ($cq) {
+                            $cq->where('status', 'active');
+                        });
+                });
 
             if ($start && $end) {
                 $query->whereBetween('created_at', [
@@ -1912,7 +1920,11 @@ class ReportingController extends Controller
 
     public function customer_ledger_report()
     {
-        $customers = DB::table('customers')->select('id', 'customer_name', 'zone', 'linked_vendor_id')->orderBy('customer_name')->get();
+        $customers = DB::table('customers')
+            ->where('status', 'active')
+            ->select('id', 'customer_name', 'zone', 'linked_vendor_id')
+            ->orderBy('customer_name')
+            ->get();
         $zones = \App\Models\Zone::orderBy('zone')->get();
         $companyLogo = $this->resolveCompanyLogo()['path'];
 
@@ -2080,23 +2092,28 @@ class ReportingController extends Controller
         $balanceService = app(\App\Services\BalanceService::class);
         $zoneName = $zoneId ? (\App\Models\Zone::where('id', $zoneId)->value('zone') ?? '') : '';
 
-        // If "all" or empty, fetch for ALL customers
+        // If "all" or empty, fetch for ALL active customers
         if (!$customerId || $customerId === 'all') {
             $customerIds = \App\Models\JournalEntry::where('party_type', \App\Models\Customer::class)
                 ->distinct()
                 ->pluck('party_id')
                 ->toArray();
 
-            $obCustomerIds = \App\Models\Customer::where('opening_balance', '>', 0)
+            // Also include customers with opening balance
+            $obCustomerIds = \App\Models\Customer::where('status', 'active')
+                ->where('opening_balance', '>', 0)
                 ->pluck('id')
                 ->toArray();
 
             $allIds = array_unique(array_merge($customerIds, $obCustomerIds));
 
+            // Exclude inactive customers (and apply zone filter if provided)
+            $activeCustomerQuery = \App\Models\Customer::where('status', 'active');
             if ($zoneId) {
-                $validZoneIds = \App\Models\Customer::where('zone', $zoneId)->pluck('id')->toArray();
-                $allIds = array_intersect($allIds, $validZoneIds);
+                $activeCustomerQuery->where('zone', $zoneId);
             }
+            $activeIds = $activeCustomerQuery->pluck('id')->toArray();
+            $allIds = array_intersect($allIds, $activeIds);
 
             $rawEntries = [];
             $totalOpening = 0;
@@ -2165,8 +2182,11 @@ class ReportingController extends Controller
             ];
         }
 
-        // Single customer
-        $customer = DB::table('customers')->where('id', $customerId)->first();
+        // Single customer (only active)
+        $customer = DB::table('customers')
+            ->where('id', $customerId)
+            ->where('status', 'active')
+            ->first();
         if (!$customer) {
             return ['error' => 'Customer not found'];
         }
@@ -3654,7 +3674,7 @@ class ReportingController extends Controller
      */
     public function product_sale_customer_wise_report(Request $request)
     {
-        $customers  = \App\Models\Customer::orderBy('customer_name')->get();
+        $customers  = \App\Models\Customer::where('status', 'active')->orderBy('customer_name')->get();
         $products   = \App\Models\Product::orderBy('item_name')->get();
         $categories = \App\Models\Category::orderBy('name')->get();
         $brands     = \App\Models\Brand::orderBy('name')->get();
@@ -3719,7 +3739,12 @@ class ReportingController extends Controller
             })
             ->where('sales.sale_type', '!=', 'quotation')
             ->where('sales.invoice_no', 'not like', 'SO-%')
-            ->where('sales.invoice_no', 'not like', 'QUO-%');
+            ->where('sales.invoice_no', 'not like', 'QUO-%')
+            ->where(function ($q) {
+                $q->whereNull('sales.customer_id')
+                  ->orWhere('sales.customer_id', 0)
+                  ->orWhere('customers.status', 'active');
+            });
 
         if ($fromDate) {
             $salesQuery->whereDate('sales.created_at', '>=', $fromDate);
@@ -3757,13 +3782,19 @@ class ReportingController extends Controller
         // 2. Query Returns Data
         $returnQuery = DB::table('sale_return_items')
             ->join('sale_returns', 'sale_return_items.sale_return_id', '=', 'sale_returns.id')
+            ->leftJoin('customers', 'sale_returns.customer_id', '=', 'customers.id')
             ->select(
                 'sale_returns.customer_id',
                 'sale_return_items.product_id',
                 DB::raw("SUM(sale_return_items.qty) as return_qty"),
                 DB::raw("SUM(sale_return_items.line_total) as return_amount")
             )
-            ->whereIn('sale_returns.status', ['approved', 'posted', 'completed']);
+            ->whereIn('sale_returns.status', ['approved', 'posted', 'completed'])
+            ->where(function ($q) {
+                $q->whereNull('sale_returns.customer_id')
+                  ->orWhere('sale_returns.customer_id', 0)
+                  ->orWhere('customers.status', 'active');
+            });
 
         if ($fromDate) {
             $returnQuery->whereDate('sale_returns.created_at', '>=', $fromDate);

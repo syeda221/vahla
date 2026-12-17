@@ -341,12 +341,12 @@ class CustomerController extends Controller
     {
         if (Auth::check()) {
             
-            $customers = Customer::all();
+            $customers = Customer::where('status', 'active')->get();
             $ledgerData = collect([]);
             $openingBalance = 0;
             $closingBalance = 0;
             
-            if ($request->filled('customer_id')) {
+            if ($request->filled('customer_id') && Customer::where('id', $request->customer_id)->where('status', 'active')->exists()) {
                 // Use Balance Service for accurate Statement
                 $balanceService = app(\App\Services\BalanceService::class);
                 
