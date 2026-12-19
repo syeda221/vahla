@@ -807,8 +807,11 @@
                         <div class="col-sm-6 col-md-2 col-lg-2" id="customerTypeCol">
                             <label class="meta-label"><i class="fas fa-user-tag text-primary"></i> Customer Type</label>
                             <select class="form-select fw-bold" id="partyTypeSelect" name="partyType">
+                                <option value="Walk-in" selected>Walk-in</option>
                                 @foreach(\App\Models\CustomerType::orderBy('name')->get() as $type)
-                                    <option value="{{ $type->name }}" {{ $type->name === 'Main Customer' ? 'selected' : '' }}>{{ $type->name }}</option>
+                                    @if($type->name !== 'Walk-in')
+                                        <option value="{{ $type->name }}">{{ $type->name }}</option>
+                                    @endif
                                 @endforeach
                             </select>
                         </div>
@@ -822,8 +825,8 @@
                                 </button>
                             </div>
                             <div id="customerInputWrapper">
-                                <input type="text" class="form-control fw-bold d-none" name="walkin_name" id="walkinNameInput" value="Walk-in Customer" placeholder="Enter Walk-in Name...">
-                                <select class="form-select" id="customerSelect" name="customer" style="width:100%">
+                                <input type="text" class="form-control fw-bold" name="walkin_name" id="walkinNameInput" value="Walk-in Customer" placeholder="Enter Walk-in Name...">
+                                <select class="form-select d-none" id="customerSelect" name="customer" style="width:100%">
                                     <option value=""></option>
                                 </select>
                             </div>
@@ -851,7 +854,7 @@
 
                         <!-- Save Sale Button -->
                         <div class="col-sm-12 col-md-12 col-lg-1 d-flex align-items-end">
-                            <input type="hidden" name="is_walkin" id="is_walkin" value="0">
+                            <input type="hidden" name="is_walkin" id="is_walkin" value="1">
                             <button type="button" class="btn btn-top-save w-100 fw-bold d-flex align-items-center justify-content-center gap-1" id="btnHeaderSaveSale" style="font-size: 0.75rem;">
                                 <i class="fas fa-check"></i> Save
                             </button>
@@ -1437,14 +1440,25 @@
                 }
             });
 
-            // Set initial visibility state of Customer Select / Walk-in input
-            $('#partyTypeSelect').trigger('change');
-
-            // Party type change → reset customer
+            // Party type change → toggle Walk-in vs Registered Customer
             $(document).on('change', '#partyTypeSelect', function() {
+                if ($(this).val() === 'Walk-in') {
+                    $('#is_walkin').val('1');
+                    $('#walkinNameInput').removeClass('d-none');
+                    $('#customerSelect').addClass('d-none');
+                    $('#customerSelect').next('.select2-container').addClass('d-none');
+                } else {
+                    $('#is_walkin').val('0');
+                    $('#walkinNameInput').addClass('d-none');
+                    $('#customerSelect').removeClass('d-none');
+                    $('#customerSelect').next('.select2-container').removeClass('d-none');
+                }
                 $('#customerSelect').val(null).trigger('change');
                 clearCustomerInfo();
             });
+
+            // Set initial visibility state of Customer Select / Walk-in input
+            $('#partyTypeSelect').trigger('change');
 
             // Customer selected → load details
             window.currentCustomerAvailableAdvance = 0;
