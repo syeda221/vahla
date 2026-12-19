@@ -95,7 +95,19 @@
                                         <th class="text-center">Ordered</th>
                                         <th class="text-center">Delivered</th>
                                         <th class="text-center text-danger">Remaining</th>
-                                        <th style="width: 170px;">Deliver Now</th>
+                                        <th style="width: 190px;">
+                                            <div class="d-flex align-items-center justify-content-between gap-1">
+                                                <span>Deliver Now</span>
+                                                <div class="btn-group btn-group-sm" role="group">
+                                                    <button type="button" id="btnDeliverAll" class="btn btn-success py-0 px-2" style="font-size: 11px;" title="Fill remaining qty for all items">
+                                                        Deliver All
+                                                    </button>
+                                                    <button type="button" id="btnClearDeliverAll" class="btn btn-outline-secondary py-0 px-1" style="font-size: 11px;" title="Clear all quantities">
+                                                        <i class="fas fa-times"></i>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -1104,6 +1116,22 @@ $(document).ready(function() {
         $row.find('.extra-price-input').val(0);
         $row.find('.extra-unit-hidden').val('Pcs');
         calculateExtraRow($row);
+    });
+
+    // Deliver All / Clear All buttons
+    $('#btnDeliverAll').on('click', function() {
+        $('.dc-qty-input:not(:disabled)').each(function() {
+            const maxVal = $(this).attr('max');
+            if (maxVal !== undefined && parseFloat(maxVal) > 0) {
+                $(this).val(maxVal).trigger('input').trigger('change');
+            }
+        });
+    });
+
+    $('#btnClearDeliverAll').on('click', function() {
+        $('.dc-qty-input:not(:disabled)').each(function() {
+            $(this).val('').trigger('input').trigger('change');
+        });
     });
 
     // Clean empty extra rows and validate quantities on submit

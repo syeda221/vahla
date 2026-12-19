@@ -132,11 +132,12 @@
 
         /* Wrapper inside Half to provide 6mm padding on all sides */
         .half-wrapper {
-            position: absolute;
-            left: 6mm;
-            top: 6mm;
-            width: 198mm;
-            height: 135mm;
+            position: relative;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: auto;
+            padding: 6mm;
             overflow: visible;
             box-sizing: border-box;
         }
@@ -152,11 +153,11 @@
             flex-direction: column;
             justify-content: space-between;
             background: #ffffff;
-            overflow: hidden;
+            overflow: visible;
             font-family: 'Segoe UI', Arial, sans-serif;
             color: var(--pad-text);
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
+            page-break-inside: auto;
+            break-inside: auto;
         }
 
         /* Counter-clockwise rotation if toggled */
@@ -482,20 +483,21 @@
 
             .half {
                 width: 210mm !important;
-                height: 147mm !important;
-                max-height: 147mm !important;
-                contain: paint !important;
-                page-break-inside: avoid !important;
-                break-inside: avoid !important;
-                overflow: hidden !important;
+                height: auto !important;
+                max-height: none !important;
+                contain: none !important;
+                page-break-inside: auto !important;
+                break-inside: auto !important;
+                overflow: visible !important;
             }
 
             .half-wrapper {
-                position: absolute !important;
-                left: 6mm !important;
-                top: 6mm !important;
-                width: 198mm !important;
-                height: 135mm !important;
+                position: relative !important;
+                left: 0 !important;
+                top: 0 !important;
+                width: 100% !important;
+                height: auto !important;
+                padding: 6mm !important;
                 overflow: visible !important;
             }
 
@@ -507,9 +509,9 @@
                 position: relative !important;
                 width: 100% !important;
                 min-height: 135mm !important;
-                overflow: hidden !important;
-                page-break-inside: avoid !important;
-                break-inside: avoid !important;
+                overflow: visible !important;
+                page-break-inside: auto !important;
+                break-inside: auto !important;
             }
 
             body.rotate-counter .copy {
