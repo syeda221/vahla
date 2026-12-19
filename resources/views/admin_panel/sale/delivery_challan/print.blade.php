@@ -589,7 +589,7 @@
             @php
                 $dcItemsColl = $dc->items;
                 $totalItems = $dcItemsColl->count();
-                $itemsPerHalf = 20;
+                $itemsPerHalf = 15;
                 $isSingleHalf = $totalItems <= $itemsPerHalf;
             @endphp
             @if ($isSingleHalf)
