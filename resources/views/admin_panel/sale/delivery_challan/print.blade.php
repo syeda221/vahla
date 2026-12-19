@@ -163,6 +163,9 @@
         body.rotate-counter .copy {
             left: 0;
             top: 135mm;
+            width: 135mm;
+            min-height: 198mm;
+            max-height: 198mm;
             transform-origin: 0 0;
             transform: rotate(-90deg);
         }
@@ -515,6 +518,9 @@
             body.rotate-counter .copy {
                 left: 0 !important;
                 top: 135mm !important;
+                width: 135mm !important;
+                min-height: 198mm !important;
+                max-height: 198mm !important;
                 transform-origin: 0 0 !important;
                 transform: rotate(-90deg) !important;
             }
