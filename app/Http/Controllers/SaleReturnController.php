@@ -177,7 +177,7 @@ class SaleReturnController extends Controller
             'price' => 'required|array',
             'price.*' => 'required|numeric|min:0',
             'item_disc' => 'nullable|array',
-            'extra_discount' => 'nullable|numeric|min:0',
+            'extra_discount' => 'nullable|numeric',
             'return_reason' => 'nullable|string',
             'payment_account_id' => 'nullable|array',
             'payment_amount' => 'nullable|array',
