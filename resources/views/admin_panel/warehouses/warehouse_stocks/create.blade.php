@@ -320,6 +320,19 @@
         // Add initial first row
         addProductRow();
 
+        // Prevent Enter key from submitting the form; add a new product row instead
+        $('#bulkOpeningForm').on('keydown', 'input, select', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                addProductRow();
+                const $newRow = $('#bulkRowsBody tr').last();
+                const $select = $newRow.find('.product-select');
+                if ($select.length) {
+                    $select.select2('open');
+                }
+            }
+        });
+
         // Submit loading state
         $('#bulkOpeningForm').on('submit', function() {
             const btn = $('#btnSaveAll');
