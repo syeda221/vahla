@@ -331,7 +331,7 @@
         }
 
         // 1) When a product is selected via Enter or Click, move to Warehouse dropdown
-        $('#bulkRowsBody').on('select2:select', '.product-select', function() {
+        $('#gridTableBody').on('select2:select', '.product-select', function() {
             const $row = $(this).closest('tr');
             const $wh = $row.find('.wh-dropdown').first();
             if ($wh.length) {
@@ -342,7 +342,7 @@
         });
 
         // 2) Warehouse dropdown: Arrow keys work natively, Enter moves to matching QTY input
-        $('#bulkRowsBody').on('keydown', '.wh-dropdown', function(e) {
+        $('#gridTableBody').on('keydown', '.wh-dropdown', function(e) {
             if (e.key !== 'Enter') return;
             e.preventDefault();
             e.stopPropagation();
@@ -354,7 +354,7 @@
         });
 
         // 3) QTY input: Enter moves to next location slot's Warehouse, or adds a new row & focuses Product search
-        $('#bulkRowsBody').on('keydown', '.qty-input', function(e) {
+        $('#gridTableBody').on('keydown', '.qty-input', function(e) {
             if (e.key !== 'Enter') return;
             e.preventDefault();
             e.stopPropagation();
@@ -366,7 +366,7 @@
                 $nextBox.find('.wh-dropdown').first().focus();
             } else {
                 addProductRow();
-                const $newRow = $('#bulkRowsBody tr').last();
+                const $newRow = $('#gridTableBody tr').last();
                 focusProductSelect($newRow.find('.product-select').first());
             }
         });
