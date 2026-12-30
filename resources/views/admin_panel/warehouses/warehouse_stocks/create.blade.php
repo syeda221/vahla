@@ -320,6 +320,18 @@
         // Add initial first row
         addProductRow();
 
+        // Move focus to next editable field when a Select2 product is selected
+        $('#bulkRowsBody').on('select2:select', '.product-select', function() {
+            const $row = $(this).closest('tr');
+            const $next = $row.find('input:visible:not([readonly]):not([disabled]), select:visible:not([disabled])').first();
+            if ($next.length) {
+                setTimeout(function() {
+                    $next.focus();
+                    if ($next.is('input')) $next.select();
+                }, 30);
+            }
+        });
+
         // Prevent Enter key from submitting; move to next field in row, or add new row at the end
         $('#bulkOpeningForm').on('keydown', 'input, select', function(e) {
             if (e.key !== 'Enter') return;
