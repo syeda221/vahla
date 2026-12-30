@@ -320,50 +320,61 @@
         // Add initial first row
         addProductRow();
 
-        // Move focus to next editable field when a Select2 product is selected
+        // Helper: open Select2 product dropdown and focus its search input
+        function focusProductSelect($select) {
+            if (!$select || !$select.length) return;
+            setTimeout(function() {
+                $select.select2('open');
+                const searchField = document.querySelector('.select2-container--open .select2-search__field');
+                if (searchField) searchField.focus();
+            }, 40);
+        }
+
+        // 1) When a product is selected via Enter or Click, move to Warehouse dropdown
         $('#bulkRowsBody').on('select2:select', '.product-select', function() {
             const $row = $(this).closest('tr');
-            const $next = $row.find('input:visible:not([readonly]):not([disabled]), select:visible:not([disabled])').first();
-            if ($next.length) {
+            const $wh = $row.find('.wh-dropdown').first();
+            if ($wh.length) {
                 setTimeout(function() {
-                    $next.focus();
-                    if ($next.is('input')) $next.select();
+                    $wh.focus();
                 }, 30);
             }
         });
 
-        // Prevent Enter key from submitting; move to next field in row, or add new row at the end
-        $('#bulkOpeningForm').on('keydown', 'input, select', function(e) {
+        // 2) Warehouse dropdown: Arrow keys work natively, Enter moves to matching QTY input
+        $('#bulkRowsBody').on('keydown', '.wh-dropdown', function(e) {
             if (e.key !== 'Enter') return;
             e.preventDefault();
+            e.stopPropagation();
+            const $box = $(this).closest('.location-box');
+            const $qty = $box.find('.qty-input').first();
+            if ($qty.length) {
+                $qty.focus().select();
+            }
+        });
 
-            const $row = $(this).closest('tr');
-            if (!$row.length) return;
+        // 3) QTY input: Enter moves to next location slot's Warehouse, or adds a new row & focuses Product search
+        $('#bulkRowsBody').on('keydown', '.qty-input', function(e) {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            e.stopPropagation();
 
-            const $focusables = $row.find('input:visible:not([readonly]):not([disabled]), select:visible:not([disabled])');
-            const idx = $focusables.index(this);
+            const $currentBox = $(this).closest('.location-box');
+            const $nextBox = $currentBox.next('.location-box');
 
-            if (idx > -1 && idx + 1 < $focusables.length) {
-                const $next = $focusables.eq(idx + 1);
-                $next.focus();
-                if ($next.hasClass('select2-hidden-accessible')) {
-                    setTimeout(function() {
-                        $next.select2('open');
-                        const searchField = document.querySelector('.select2-container--open .select2-search__field');
-                        if (searchField) searchField.focus();
-                    }, 30);
-                }
+            if ($nextBox.length) {
+                $nextBox.find('.wh-dropdown').first().focus();
             } else {
                 addProductRow();
                 const $newRow = $('#bulkRowsBody tr').last();
-                const $select = $newRow.find('.product-select');
-                if ($select.length) {
-                    setTimeout(function() {
-                        $select.select2('open');
-                        const searchField = document.querySelector('.select2-container--open .select2-search__field');
-                        if (searchField) searchField.focus();
-                    }, 50);
-                }
+                focusProductSelect($newRow.find('.product-select').first());
+            }
+        });
+
+        // 4) Prevent accidental Enter key form submit anywhere else inside #bulkOpeningForm
+        $('#bulkOpeningForm').on('keydown', 'input, select', function(e) {
+            if (e.key === 'Enter' && !$(this).hasClass('select2-search__field')) {
+                e.preventDefault();
             }
         });
 
