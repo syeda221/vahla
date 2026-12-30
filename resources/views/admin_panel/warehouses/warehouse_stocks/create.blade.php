@@ -320,15 +320,37 @@
         // Add initial first row
         addProductRow();
 
-        // Prevent Enter key from submitting the form; add a new product row instead
+        // Prevent Enter key from submitting; move to next field in row, or add new row at the end
         $('#bulkOpeningForm').on('keydown', 'input, select', function(e) {
-            if (e.key === 'Enter') {
-                e.preventDefault();
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+
+            const $row = $(this).closest('tr');
+            if (!$row.length) return;
+
+            const $focusables = $row.find('input:visible:not([readonly]):not([disabled]), select:visible:not([disabled])');
+            const idx = $focusables.index(this);
+
+            if (idx > -1 && idx + 1 < $focusables.length) {
+                const $next = $focusables.eq(idx + 1);
+                $next.focus();
+                if ($next.hasClass('select2-hidden-accessible')) {
+                    setTimeout(function() {
+                        $next.select2('open');
+                        const searchField = document.querySelector('.select2-container--open .select2-search__field');
+                        if (searchField) searchField.focus();
+                    }, 30);
+                }
+            } else {
                 addProductRow();
                 const $newRow = $('#bulkRowsBody tr').last();
                 const $select = $newRow.find('.product-select');
                 if ($select.length) {
-                    $select.select2('open');
+                    setTimeout(function() {
+                        $select.select2('open');
+                        const searchField = document.querySelector('.select2-container--open .select2-search__field');
+                        if (searchField) searchField.focus();
+                    }, 50);
                 }
             }
         });
